@@ -87,24 +87,56 @@
 
                 <p class="launch-summary" id="launch-summary"></p>
 
-                <!-- 1-Button 16 GB Native noVNC Cloud Backend Bar -->
+                <!-- Unified Cloud VM Switcher: Render (750 hrs/mo) + GitHub Codespace (16 GB · 120 core-hrs/mo) + Local WASM -->
                 <div class="novnc-panel" id="novnc-cloud-panel">
                     <div class="novnc-panel-head">
-                        <span class="novnc-panel-title">⚡ 16 GB Native noVNC Cloud · &lt;2s Boot · Zero Expiration</span>
-                        <span class="turbo-badge" id="novnc-status-pill">Ready · antix-novnc-vm.onrender.com</span>
+                        <span class="novnc-panel-title">⚡ Unified Cloud VM · Shared Supabase Save Vault</span>
+                        <span class="turbo-badge" id="novnc-status-pill">Active · Render (750 hrs/mo)</span>
                     </div>
-                    <div class="novnc-url-row">
-                        <input id="novnc-url-input" type="text" value="https://antix-novnc-vm.onrender.com" placeholder="Paste Codespaces or Render URL (e.g. https://...-7860.app.github.dev or https://antix-novnc-vm.onrender.com)" spellcheck="false" autocomplete="off">
-                        <button type="button" class="btn btn-save btn-sm" id="btn-novnc-connect">Connected</button>
-                        <button type="button" class="btn btn-ghost btn-xs" id="btn-novnc-clear" title="Switch back to offline browser WASM mode">WASM Mode</button>
+
+                    <div class="cloud-provider-grid" id="cloud-provider-grid" role="radiogroup" aria-label="VM execution backend">
+                        <button type="button" class="cloud-provider-card" id="btn-provider-render" data-provider="render" role="radio" aria-checked="true">
+                            <div class="cloud-card-top">
+                                <span class="cloud-card-name">Render Cloud</span>
+                                <span class="cloud-hours-pill" data-tone="emerald">750 hrs/mo</span>
+                            </div>
+                            <div class="cloud-card-meta">Auto-Wakes on Boot · Codespace NOT needed</div>
+                        </button>
+
+                        <button type="button" class="cloud-provider-card" id="btn-provider-codespace" data-provider="codespace" role="radio" aria-checked="false">
+                            <div class="cloud-card-top">
+                                <span class="cloud-card-name">GitHub Codespace</span>
+                                <span class="cloud-hours-pill" data-tone="sky">120 core-hrs/mo</span>
+                            </div>
+                            <div class="cloud-card-meta" id="codespace-substatus">16 GB RAM (30h) · Auto-falls back to Render if off</div>
+                        </button>
+
+                        <button type="button" class="cloud-provider-card cloud-provider-compact" id="btn-provider-wasm" data-provider="wasm" role="radio" aria-checked="false">
+                            <div class="cloud-card-top">
+                                <span class="cloud-card-name">Browser WASM</span>
+                                <span class="cloud-hours-pill" data-tone="neutral">&infin; Free hrs</span>
+                            </div>
+                            <div class="cloud-card-meta">Offline v86_64 &amp; ApexOS 64</div>
+                        </button>
                     </div>
+
                     <details class="novnc-setup-details" id="novnc-setup-details">
-                        <summary>Connected to <code>antix-novnc-vm.onrender.com</code> · Switch to 16 GB Codespace or custom noVNC URL</summary>
-                        <ol class="novnc-steps">
-                            <li><strong>Live Now (Default):</strong> <a href="https://antix-novnc-vm.onrender.com" target="_blank" rel="noopener noreferrer">https://antix-novnc-vm.onrender.com</a> (8-core AMD EPYC Docker + WebSocket <code>noVNC</code> + Supabase Save Vault).</li>
-                            <li><strong>16 GB RAM Boost (Optional):</strong> Open <a href="https://codespaces.new/rerebankole-glitch/VM?tree=arena/bb3fc111-vm" target="_blank" rel="noopener noreferrer">1-Click GitHub Codespace</a> (4 vCPU · 16 GB RAM · 120 free core-hrs/month forever) and paste its port <code>7860</code> URL above or open it directly!</li>
-                            <li>Press <strong>Boot</strong> for &lt;2s native Linux and press <strong>Save VM</strong> anytime to save permanently to your Supabase Vault!</li>
-                        </ol>
+                        <summary>Codespace URL, Optional Auto-Wake Token &amp; Free Monthly Hours Breakdown</summary>
+                        <div class="novnc-config-box">
+                            <div class="novnc-url-row">
+                                <input id="novnc-url-input" type="text" value="https://antix-novnc-vm.onrender.com" placeholder="Optional: Paste Codespace port-7860 URL (https://...-7860.app.github.dev)" spellcheck="false" autocomplete="off">
+                                <button type="button" class="btn btn-save btn-sm" id="btn-novnc-connect">Save URL</button>
+                                <button type="button" class="btn btn-ghost btn-xs" id="btn-novnc-clear" title="Switch to offline browser WASM mode">WASM Mode</button>
+                            </div>
+                            <div class="novnc-url-row">
+                                <input id="gh-codespace-token-input" type="password" placeholder="Optional GitHub Token (codespace scope) — auto-turns ON sleeping Codespace via API" spellcheck="false" autocomplete="off">
+                                <a class="btn btn-sm" href="https://codespaces.new/rerebankole-glitch/VM?tree=arena/bb3fc111-vm" target="_blank" rel="noopener noreferrer">New 16G Codespace ↗</a>
+                            </div>
+                            <ul class="novnc-steps">
+                                <li><strong>Render Free Docker (<code>750 hrs/mo</code>):</strong> 31+ full days/month renewing forever. Sleeps after 15m idle &amp; wakes itself automatically when you click <strong>Boot</strong> — <em>you never need GitHub Codespaces turned on!</em></li>
+                                <li><strong>GitHub Codespaces (<code>120 core-hrs/mo</code>):</strong> <strong>30 hrs/mo</strong> at 4-core / 16 GB RAM (or <strong>60 hrs/mo</strong> at 2-core / 8 GB RAM) + 15 GB storage renewing monthly. If your Codespace is asleep, clicking <strong>Boot</strong> either auto-wakes it (with optional token) or <strong>seamlessly boots on Render</strong> so it never fails!</li>
+                            </ul>
+                        </div>
                     </details>
                 </div>
 

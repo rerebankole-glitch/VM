@@ -6,10 +6,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+    CLOUD_PROVIDER_QUOTAS,
     DEFAULT_NOVNC_VAULT_URL,
     NoVncEngine,
+    RENDER_DEFAULT_URL,
+    buildBridgedCodespaceEndpoint,
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
+    wakeOrDiscoverGithubCodespace,
 } from "../app/novnc.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,6 +73,69 @@ test("vendored @novnc/novnc ES modules, Supabase vault source, Codespaces & Rend
     execFileSync("python3", ["-m", "py_compile", path.join(ROOT, "cloud-vm/server.py")]);
     execFileSync("bash", ["-n", path.join(ROOT, "cloud-vm/start-container.sh")]);
     execFileSync("bash", ["-n", path.join(ROOT, "cloud-vm/start-codespace.sh")]);
+    execFileSync("bash", ["-n", path.join(ROOT, ".devcontainer/codespace-entrypoint.sh")]);
+    assert.ok(fs.existsSync(path.join(ROOT, ".devcontainer/Dockerfile")));
+    assert.equal(CLOUD_PROVIDER_QUOTAS.render.hoursBadge, "750 hrs / mo Free");
+    assert.equal(CLOUD_PROVIDER_QUOTAS.codespace.hoursBadge, "120 core-hrs / mo Free");
+});
+
+test("buildBridgedCodespaceEndpoint bridges cross-origin Codespaces via Render and wakeOrDiscoverGithubCodespace auto-starts sleeping Codespaces", async () => {
+    const bridged = buildBridgedCodespaceEndpoint(
+        "https://fuzzy-doodle-7860.preview.app.github.dev",
+        { bridgeBaseUrl: RENDER_DEFAULT_URL, currentHostname: "antix-novnc-vm.onrender.com" },
+    );
+    assert.equal(bridged.ok, true);
+    assert.equal(bridged.isCodespaceBridge, true);
+    assert.equal(bridged.hostLabel, "fuzzy-doodle-7860.app.github.dev");
+    assert.equal(
+        bridged.wsUrl,
+        "wss://antix-novnc-vm.onrender.com/websockify?upstream=https%3A%2F%2Ffuzzy-doodle-7860.app.github.dev",
+    );
+
+    const sameOrigin = buildBridgedCodespaceEndpoint(
+        "https://fuzzy-doodle-7860.app.github.dev",
+        { bridgeBaseUrl: RENDER_DEFAULT_URL, currentHostname: "fuzzy-doodle-7860.app.github.dev" },
+    );
+    assert.equal(sameOrigin.isCodespaceBridge, false);
+    assert.equal(sameOrigin.wsUrl, "wss://fuzzy-doodle-7860.app.github.dev/websockify");
+
+    // Verify fast sleeping-Codespace detection throws CODESPACE_SLEEPING immediately
+    const sleepingEngine = new NoVncEngine({
+        fetchImpl: async () => new Response(
+            JSON.stringify({ ok: false, codespaceSleeping: true, error: "Codespace stopped" }),
+            { status: 502, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+    await assert.rejects(
+        () => sleepingEngine.wakeBackend(bridged, "axvm_0123456789abcdef0123456789abcdef"),
+        (err) => err.code === "CODESPACE_SLEEPING",
+    );
+
+    // Verify GitHub API auto-wake starts a sleeping Codespace automatically
+    const ghCalls = [];
+    const ghRes = await wakeOrDiscoverGithubCodespace({
+        token: "ghp_test_token_123",
+        fetchImpl: async (url, init = {}) => {
+            ghCalls.push({ url, method: init.method || "GET" });
+            if (url.includes("/repos/rerebankole-glitch/VM/codespaces")) {
+                return new Response(
+                    JSON.stringify({ codespaces: [{ name: "shiny-space-123", state: "Shutdown" }] }),
+                    { status: 200 },
+                );
+            }
+            if (url.endsWith("/user/codespaces/shiny-space-123/start")) {
+                return new Response(JSON.stringify({ state: "Starting" }), { status: 200 });
+            }
+            if (url.endsWith("/user/codespaces/shiny-space-123")) {
+                return new Response(JSON.stringify({ name: "shiny-space-123", state: "Available" }), { status: 200 });
+            }
+            throw new Error(`Unexpected GH URL: ${url}`);
+        },
+    });
+    assert.equal(ghRes.ok, true);
+    assert.equal(ghRes.started, true);
+    assert.equal(ghRes.portUrl, "https://shiny-space-123-7860.app.github.dev");
+    assert.equal(ghCalls.some((c) => c.method === "POST" && c.url.endsWith("/start")), true);
 });
 
 test("NoVncEngine wakes/auto-restores on start, saves manually on demand, and disconnects cleanly", async () => {

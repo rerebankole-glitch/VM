@@ -1,30 +1,53 @@
 /**
- * First-class `noVNC` Cloud VM Engine (`@novnc/novnc` 1.7.0 RFB over WebSockets)
- * with 1-button Hugging Face 16 GB Docker Space wake-up & Zero-Expiration Cloud Save Vault.
+ * Unified `noVNC` Cloud VM Engine (`@novnc/novnc` 1.7.0 RFB over WebSockets)
+ * supporting 2-Cloud Switching (Render Free Docker + GitHub Codespaces 16 GB RAM),
+ * Cross-Origin Codespace Bridging, Optional GitHub REST Auto-Wake, Smart Render Fallback,
+ * and Zero-Expiration Manual Cloud Saves via Supabase Vault.
  */
 
 export const NOVNC_VAULT_URL = "https://bmgmuykcjhppxauzxefs.supabase.co/functions/v1/novnc-save-vault";
 export const DEFAULT_NOVNC_VAULT_URL = NOVNC_VAULT_URL;
+export const RENDER_DEFAULT_URL = "https://antix-novnc-vm.onrender.com";
+export const DEFAULT_GITHUB_REPO = "rerebankole-glitch/VM";
 export const SAVE_KEY_STORAGE_ID = "antix-webvm:novnc-save-key:v1";
 
-export const HF_SPACE_FILES = [
-    "hf-space/README.md",
-    "hf-space/packages.txt",
-    "hf-space/requirements.txt",
-    "hf-space/start-desktop.sh",
-    "hf-space/app.py",
-];
+export const CLOUD_PROVIDER_QUOTAS = {
+    render: {
+        id: "render",
+        name: "Render Cloud",
+        hoursBadge: "750 hrs / mo Free",
+        hoursDetail: "750 free instance hours every month (31.25 full days — more than 24/7 all month). Sleeps after 15 min idle & self-wakes automatically on Boot.",
+        ramLabel: "8× AMD EPYC · Auto-Wake",
+        requiresManualStart: false,
+    },
+    codespace: {
+        id: "codespace",
+        name: "GitHub Codespace",
+        hoursBadge: "120 core-hrs / mo Free",
+        hoursDetail: "120 free core-hours + 15 GB storage every month (= 30 hrs/mo on 4-core 16 GB RAM, or 60 hrs/mo on 2-core 8 GB RAM). Auto-falls back to Render when asleep!",
+        ramLabel: "4 vCPU · 16 GB RAM",
+        requiresManualStart: false,
+    },
+    wasm: {
+        id: "wasm",
+        name: "Browser WASM",
+        hoursBadge: "∞ Unlimited hrs",
+        hoursDetail: "100% local WebAssembly JIT + bare-metal ApexOS 64 inside your browser — uses 0 cloud hours.",
+        ramLabel: "Local v86_64 · Offline",
+        requiresManualStart: false,
+    },
+};
 
 /**
- * Normalize any Hugging Face Space link, shorthand `owner/space`, `*.hf.space` host,
- * or raw `ws://` / `wss://` websockify URL into `{ ok, httpBase, wsUrl, host, hostLabel, isHfSpace }`.
+ * Normalize any Render, GitHub Codespaces (`*.app.github.dev`), Hugging Face,
+ * or raw `ws://` / `wss://` websockify URL into `{ ok, httpBase, wsUrl, apiQuery, host, hostLabel, ... }`.
  */
 export function normalizeNoVncEndpoint(rawInput, pageProtocol = globalThis.location?.protocol || "https:") {
     const raw = String(rawInput || "").trim();
     if (!raw) {
         return {
             ok: false,
-            reason: "Paste your Hugging Face Space URL (e.g. `username/antix-vm` or `https://user-antix.hf.space`).",
+            reason: "Select Render Cloud or paste a GitHub Codespace port-7860 URL.",
         };
     }
 
@@ -37,13 +60,16 @@ export function normalizeNoVncEndpoint(rawInput, pageProtocol = globalThis.locat
             ok: true,
             httpBase: `https://${host}`,
             wsUrl: `wss://${host}/websockify`,
+            apiQuery: "",
             host,
             hostLabel: host,
             isHfSpace: true,
+            isCodespace: false,
+            isCodespaceBridge: false,
+            isCloudWakeable: true,
         };
     }
 
-    // Add scheme if user pasted bare hostname like "myuser-antix.hf.space"
     const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw)
         ? raw
         : `${pageProtocol === "http:" && /^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(raw) ? "http" : "https"}://${raw}`;
@@ -52,7 +78,7 @@ export function normalizeNoVncEndpoint(rawInput, pageProtocol = globalThis.locat
     try {
         parsed = new URL(withScheme);
     } catch {
-        return { ok: false, reason: "Invalid URL format. Expected `https://<space>.hf.space` or `wss://<host>/websockify`." };
+        return { ok: false, reason: "Invalid URL format. Expected `https://antix-novnc-vm.onrender.com` or `https://<codespace>-7860.app.github.dev`." };
     }
 
     // 2. Convert `https://huggingface.co/spaces/<owner>/<space>` -> `https://<owner>-<space>.hf.space`
@@ -65,14 +91,36 @@ export function normalizeNoVncEndpoint(rawInput, pageProtocol = globalThis.locat
                 ok: true,
                 httpBase: `https://${host}`,
                 wsUrl: `wss://${host}/websockify`,
+                apiQuery: "",
                 host,
                 hostLabel: host,
                 isHfSpace: true,
+                isCodespace: false,
+                isCodespaceBridge: false,
+                isCloudWakeable: true,
             };
         }
         return {
             ok: false,
-            reason: "Expected a Hugging Face Space URL like `https://huggingface.co/spaces/<username>/<space-name>`.",
+            reason: "Expected a valid cloud noVNC endpoint URL.",
+        };
+    }
+
+    // 3. Convert a GitHub Codespaces editor URL `https://<name>.github.dev` -> `https://<name>-7860.app.github.dev`
+    if (/^[a-z0-9-]+\.github\.dev$/i.test(parsed.hostname) && !/\.app\.github\.dev$/i.test(parsed.hostname)) {
+        const csSlug = parsed.hostname.replace(/\.github\.dev$/i, "");
+        const host = `${csSlug}-7860.app.github.dev`;
+        return {
+            ok: true,
+            httpBase: `https://${host}`,
+            wsUrl: `wss://${host}/websockify`,
+            apiQuery: "",
+            host,
+            hostLabel: host,
+            isHfSpace: false,
+            isCodespace: true,
+            isCodespaceBridge: false,
+            isCloudWakeable: true,
         };
     }
 
@@ -107,24 +155,146 @@ export function normalizeNoVncEndpoint(rawInput, pageProtocol = globalThis.locat
         basePath = wsPath.replace(/\/websockify$/i, "");
     }
 
-    // GitHub Codespaces: strip `.preview.app.github.dev` -> `.app.github.dev` so WebSocket
-    // upgrade headers are never duplicated by the legacy preview proxy.
+    // GitHub Codespaces: strip `.preview.app.github.dev` -> `.app.github.dev`
     const effectiveHost = parsed.host.replace(/\.preview\.app\.github\.dev$/i, ".app.github.dev");
     const effectiveHostname = parsed.hostname.replace(/\.preview\.app\.github\.dev$/i, ".app.github.dev");
+    const apiQuery = parsed.search || "";
+    const upstreamParam = parsed.searchParams.get("upstream") || "";
+    const isCodespace = /\.app\.github\.dev$/i.test(effectiveHostname);
+    const isCodespaceBridge = Boolean(upstreamParam);
+
+    let hostLabel = effectiveHost;
+    if (isCodespaceBridge) {
+        try {
+            hostLabel = new URL(upstreamParam).host;
+        } catch {
+            hostLabel = upstreamParam;
+        }
+    }
 
     const httpBase = `${httpScheme}//${effectiveHost}${basePath}`;
-    const wsUrl = `${wsScheme}//${effectiveHost}${wsPath}${parsed.search || ""}`;
-    const isCloudWakeable = /\.(hf\.space|onrender\.com|app\.github\.dev|koyeb\.app|fly\.dev)$/i.test(effectiveHostname);
+    const wsUrl = `${wsScheme}//${effectiveHost}${wsPath}${apiQuery}`;
+    const isCloudWakeable = !isCodespaceBridge && /\.(hf\.space|onrender\.com|app\.github\.dev|koyeb\.app|fly\.dev)$/i.test(effectiveHostname);
 
     return {
         ok: true,
         httpBase,
         wsUrl,
+        apiQuery,
         host: effectiveHost,
-        hostLabel: effectiveHost,
+        hostLabel,
         isHfSpace: /\.hf\.space$/i.test(effectiveHostname),
+        isCodespace: isCodespace || isCodespaceBridge,
+        isCodespaceBridge,
         isCloudWakeable,
     };
+}
+
+/**
+ * Wrap a GitHub Codespaces port-7860 URL through the Render Origin-Bridge when the user
+ * is viewing the unified website on a different origin (so GitHub's proxy never rejects
+ * cross-origin WebSocket upgrades with HTTP 403).
+ */
+export function buildBridgedCodespaceEndpoint(
+    codespaceUrl,
+    {
+        bridgeBaseUrl = RENDER_DEFAULT_URL,
+        currentHostname = globalThis.location?.hostname || "",
+    } = {},
+) {
+    const ep = normalizeNoVncEndpoint(codespaceUrl);
+    if (!ep.ok) return ep;
+    if (!ep.isCodespace || ep.isCodespaceBridge) return ep;
+    if (currentHostname && currentHostname.toLowerCase() === ep.host.toLowerCase()) {
+        return ep;
+    }
+    const cleanBridge = String(bridgeBaseUrl || RENDER_DEFAULT_URL).replace(/\/+$/, "");
+    const bridgedRaw = `${cleanBridge}/websockify?upstream=${encodeURIComponent(ep.httpBase)}`;
+    return normalizeNoVncEndpoint(bridgedRaw);
+}
+
+/**
+ * Optional 0-click GitHub Codespace discovery & auto-wake via GitHub REST API (`api.github.com`).
+ * Uses a user-supplied Personal Access Token stored strictly in browser localStorage.
+ */
+export async function wakeOrDiscoverGithubCodespace({
+    token = "",
+    repo = DEFAULT_GITHUB_REPO,
+    currentUrl = "",
+    fetchImpl = globalThis.fetch,
+    signal,
+    onStatus,
+} = {}) {
+    const cleanToken = String(token || "").trim();
+    if (!cleanToken) {
+        return { ok: false, reason: "no-token" };
+    }
+    const doFetch = (...args) => fetchImpl(...args);
+    const headers = {
+        Authorization: `Bearer ${cleanToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    };
+
+    onStatus?.("Checking GitHub Codespaces status via GitHub API…");
+    const listRes = await doFetch(`https://api.github.com/repos/${repo}/codespaces?per_page=10`, {
+        method: "GET",
+        headers,
+        cache: "no-store",
+        signal,
+    });
+    if (!listRes.ok) {
+        return { ok: false, reason: `GitHub API HTTP ${listRes.status}` };
+    }
+    const listJson = await listRes.json().catch(() => ({}));
+    const spaces = Array.isArray(listJson?.codespaces) ? listJson.codespaces : [];
+    if (!spaces.length) {
+        return { ok: false, reason: "no-codespace-found" };
+    }
+
+    // Prefer a Codespace matching currentUrl if specified, else pick the most recently used
+    let chosen = spaces[0];
+    if (currentUrl) {
+        const match = spaces.find((cs) => currentUrl.toLowerCase().includes(String(cs.name || "").toLowerCase()));
+        if (match) chosen = match;
+    }
+
+    const csName = chosen.name;
+    const portUrl = `https://${csName}-7860.app.github.dev`;
+
+    if (chosen.state !== "Available") {
+        onStatus?.(`Auto-starting sleeping GitHub Codespace (${csName})…`);
+        const startRes = await doFetch(`https://api.github.com/user/codespaces/${encodeURIComponent(csName)}/start`, {
+            method: "POST",
+            headers,
+            signal,
+        });
+        if (!startRes.ok) {
+            return { ok: false, reason: `Codespace start HTTP ${startRes.status}`, portUrl, name: csName };
+        }
+        // Poll until state === "Available" (up to ~45s)
+        for (let i = 0; i < 22; i++) {
+            if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+            await new Promise((r) => setTimeout(r, 2000));
+            onStatus?.(`Starting 16 GB GitHub Codespace… (${i + 1}/22)`);
+            const pollRes = await doFetch(`https://api.github.com/user/codespaces/${encodeURIComponent(csName)}`, {
+                method: "GET",
+                headers,
+                cache: "no-store",
+                signal,
+            });
+            if (pollRes.ok) {
+                const info = await pollRes.json().catch(() => null);
+                if (info?.state === "Available") {
+                    // Give port 7860 a brief moment to bind
+                    await new Promise((r) => setTimeout(r, 1500));
+                    return { ok: true, started: true, state: "Available", name: csName, portUrl };
+                }
+            }
+        }
+    }
+
+    return { ok: true, started: false, state: chosen.state, name: csName, portUrl };
 }
 
 /**
@@ -260,8 +430,8 @@ export class NoVncEngine extends EventTarget {
     }
 
     async wakeBackend(endpoint, saveKey, { autoRestore = true, signal, onStatus } = {}) {
-        const wakeUrl = `${endpoint.httpBase}/api/wake`;
-        const maxAttempts = endpoint.isCloudWakeable ? 25 : 2;
+        const wakeUrl = `${endpoint.httpBase}/api/wake${endpoint.apiQuery || ""}`;
+        const maxAttempts = endpoint.isCodespaceBridge ? 2 : (endpoint.isCloudWakeable ? 28 : 2);
         const effectiveKey = autoRestore ? saveKey : "";
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
@@ -282,11 +452,21 @@ export class NoVncEngine extends EventTarget {
                         return data;
                     }
                 }
+                if (res.status === 502 && endpoint.isCodespaceBridge) {
+                    const errBody = await res.json().catch(() => null);
+                    if (errBody?.codespaceSleeping) {
+                        const sleepErr = new Error(errBody.error || "GitHub Codespace is currently asleep.");
+                        sleepErr.code = "CODESPACE_SLEEPING";
+                        throw sleepErr;
+                    }
+                }
                 if (res.status === 404 || res.status === 405) {
                     return null;
                 }
             } catch (err) {
-                if (err?.name === "AbortError" || signal?.aborted) throw err;
+                if (err?.name === "AbortError" || signal?.aborted || err?.code === "CODESPACE_SLEEPING") {
+                    throw err;
+                }
                 if (!endpoint.isCloudWakeable && attempt >= 1) return null;
             }
             await new Promise((r) => setTimeout(r, 1400));
@@ -322,7 +502,7 @@ export class NoVncEngine extends EventTarget {
         this.#setState("starting");
 
         const t0 = performance.now();
-        onStatus?.(`Connecting to ${normalized.host}…`);
+        onStatus?.(`Connecting to ${normalized.hostLabel || normalized.host}…`);
 
         const wakeData = await this.wakeBackend(normalized, this.saveKey, {
             autoRestore,
@@ -357,7 +537,9 @@ export class NoVncEngine extends EventTarget {
                     settled = true;
                     this.disconnect().catch(() => {});
                     this.#setState("error");
-                    reject(new Error(`Timed out connecting to noVNC at ${normalized.wsUrl}. Check that the Space is running.`));
+                    const timeoutErr = new Error(`Timed out connecting to noVNC at ${normalized.hostLabel || normalized.host}.`);
+                    if (normalized.isCodespace) timeoutErr.code = "CODESPACE_SLEEPING";
+                    reject(timeoutErr);
                 }, connectTimeoutMs)
                 : 0;
 
@@ -415,9 +597,11 @@ export class NoVncEngine extends EventTarget {
                         if (timer) clearTimeout(timer);
                         signal?.removeEventListener?.("abort", onAbort);
                         this.#setState("error");
-                        reject(new Error(
-                            `Could not establish noVNC WebSocket to ${normalized.host}. Make sure your Hugging Face Space is running on port 7860.`,
-                        ));
+                        const wsErr = new Error(
+                            `Could not establish noVNC WebSocket to ${normalized.hostLabel || normalized.host}.`,
+                        );
+                        if (normalized.isCodespace) wsErr.code = "CODESPACE_SLEEPING";
+                        reject(wsErr);
                         return;
                     }
                     this.#setState("stopped");
@@ -468,7 +652,7 @@ export class NoVncEngine extends EventTarget {
     async saveWorkspace({ label = "antiX 16GB Cloud VM" } = {}) {
         if (!this.endpoint) throw new Error("Connect to the noVNC Cloud VM first.");
         if (!this.saveKey) throw new Error("Missing cloud Save Key.");
-        const res = await this.fetchImpl(`${this.endpoint.httpBase}/api/save`, {
+        const res = await this.fetchImpl(`${this.endpoint.httpBase}/api/save${this.endpoint.apiQuery || ""}`, {
             method: "POST",
             headers: {
                 "X-Save-Key": this.saveKey,
@@ -489,7 +673,6 @@ export class NoVncEngine extends EventTarget {
 
     async restartDesktop() {
         if (!this.rfb) throw new Error("noVNC is not connected.");
-        // Send Ctrl+Alt+BackSpace to restart window manager cleanly if supported, or re-focus
         this.rfb.sendKey?.(0xffe3, "ControlLeft", true);
         this.rfb.sendKey?.(0xffe9, "AltLeft", true);
         this.rfb.sendKey?.(0xff08, "Backspace", true);
@@ -556,7 +739,10 @@ export class NoVncEngine extends EventTarget {
         const emitCurrent = async () => {
             if (this.state !== "running" || !this.endpoint) return;
             try {
-                const res = await this.fetchImpl(`${this.endpoint.httpBase}/api/health`, { cache: "no-store" });
+                const res = await this.fetchImpl(
+                    `${this.endpoint.httpBase}/api/health${this.endpoint.apiQuery || ""}`,
+                    { cache: "no-store" },
+                );
                 if (res.ok) {
                     const data = await res.json().catch(() => null);
                     if (data?.ok) this.hostSpecs = data;

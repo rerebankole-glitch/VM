@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified port-7860 `noVNC` WebSocket RFB (`/websockify`) + Cloud Save/Restore API
++ Cross-Origin GitHub Codespaces Bridge (`?upstream=https://...-7860.app.github.dev`)
 + Static VM Website host for Render Free Docker & GitHub Codespaces (16 GB RAM).
 """
 
@@ -9,14 +10,16 @@ import json
 import mimetypes
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from aiohttp import WSMsgType, web
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 PORT = int(os.environ.get("PORT", "7860"))
 VNC_HOST = os.environ.get("VNC_HOST", "127.0.0.1")
@@ -33,6 +36,8 @@ SAVE_VAULT_URL = os.environ.get(
     "https://bmgmuykcjhppxauzxefs.supabase.co/functions/v1/novnc-save-vault",
 ).rstrip("/")
 
+CODESPACE_HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,110}-\d{2,5}\.app\.github\.dev$", re.IGNORECASE)
+
 BOOTED_AT = time.time()
 RESTORED_KEYS: set[str] = set()
 SAVE_LOCK = asyncio.Lock()
@@ -46,6 +51,71 @@ CORS_HEADERS = {
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
+
+
+def extract_upstream_codespace(request: web.Request) -> str:
+    """Validate and normalize an optional `?upstream=` GitHub Codespace port URL (SSRF-safe)."""
+    raw = (request.query.get("upstream") or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = f"https://{raw}"
+    try:
+        parsed = urllib.parse.urlparse(raw)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() not in ("https", "wss"):
+        return ""
+    host = (parsed.hostname or "").lower().replace(".preview.app.github.dev", ".app.github.dev")
+    if not CODESPACE_HOST_RE.match(host):
+        return ""
+    return f"https://{host}"
+
+
+async def proxy_upstream_http(request: web.Request, upstream_base: str) -> web.Response:
+    target_url = f"{upstream_base}{request.path}"
+    headers = {
+        "Origin": upstream_base,
+        "Accept": "application/json",
+        "User-Agent": "antiX-Unified-CloudBridge/1.0",
+    }
+    for hdr in ("X-Save-Key", "X-Save-Label"):
+        val = request.headers.get(hdr)
+        if val:
+            headers[hdr] = val
+
+    timeout = ClientTimeout(total=12)
+    try:
+        async with ClientSession(timeout=timeout) as session:
+            async with session.request(request.method, target_url, headers=headers, allow_redirects=False) as resp:
+                body = await resp.read()
+                ctype = resp.headers.get("Content-Type", "application/json")
+                if resp.status in (301, 302, 303, 307, 308, 401, 403):
+                    return web.json_response(
+                        {
+                            "ok": False,
+                            "codespaceSleeping": True,
+                            "upstreamStatus": resp.status,
+                            "error": "Codespace is currently stopped or port 7860 is private.",
+                        },
+                        status=502,
+                        headers={"Cache-Control": "no-store"},
+                    )
+                return web.Response(
+                    status=resp.status,
+                    body=body,
+                    headers={"Content-Type": ctype, "Cache-Control": "no-store"},
+                )
+    except Exception as exc:
+        return web.json_response(
+            {
+                "ok": False,
+                "codespaceSleeping": True,
+                "error": f"Codespace unreachable ({exc})",
+            },
+            status=502,
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 def is_vnc_ready() -> bool:
@@ -213,11 +283,18 @@ async def cors_middleware(request: web.Request, handler):
     return resp
 
 
-async def handle_health(_request: web.Request) -> web.Response:
+async def handle_health(request: web.Request) -> web.Response:
+    upstream = extract_upstream_codespace(request)
+    if upstream:
+        return await proxy_upstream_http(request, upstream)
     return web.json_response(read_host_specs(), headers={"Cache-Control": "no-store"})
 
 
 async def handle_wake(request: web.Request) -> web.Response:
+    upstream = extract_upstream_codespace(request)
+    if upstream:
+        return await proxy_upstream_http(request, upstream)
+
     save_key = extract_save_key(request)
     restore_info = {"restored": False}
     if save_key and save_key not in RESTORED_KEYS:
@@ -232,13 +309,23 @@ async def handle_wake(request: web.Request) -> web.Response:
     for _ in range(35):
         specs = read_host_specs()
         if specs["vncReady"]:
-            return web.json_response({**specs, **restore_info}, headers={"Cache-Control": "no-store"})
+            return web.json_response(
+                {**specs, "restore": restore_info, **restore_info},
+                headers={"Cache-Control": "no-store"},
+            )
         await asyncio.sleep(0.1)
 
-    return web.json_response({**read_host_specs(), **restore_info}, headers={"Cache-Control": "no-store"})
+    return web.json_response(
+        {**read_host_specs(), "restore": restore_info, **restore_info},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def handle_save(request: web.Request) -> web.Response:
+    upstream = extract_upstream_codespace(request)
+    if upstream:
+        return await proxy_upstream_http(request, upstream)
+
     save_key = extract_save_key(request)
     if not save_key:
         return web.json_response({"ok": False, "error": "Missing X-Save-Key header."}, status=400)
@@ -253,6 +340,10 @@ async def handle_save(request: web.Request) -> web.Response:
 
 
 async def handle_restore(request: web.Request) -> web.Response:
+    upstream = extract_upstream_codespace(request)
+    if upstream:
+        return await proxy_upstream_http(request, upstream)
+
     save_key = extract_save_key(request)
     if not save_key:
         return web.json_response({"ok": False, "error": "Missing X-Save-Key header."}, status=400)
@@ -265,6 +356,47 @@ async def handle_restore(request: web.Request) -> web.Response:
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
 
+async def bridge_upstream_websocket(ws: web.WebSocketResponse, upstream_base: str, protocols: list[str]) -> web.WebSocketResponse:
+    ws_upstream = upstream_base.replace("https://", "wss://", 1) + "/websockify"
+    timeout = ClientTimeout(total=None, connect=10)
+    try:
+        async with ClientSession(timeout=timeout) as session:
+            async with session.ws_connect(
+                ws_upstream,
+                origin=upstream_base,
+                protocols=protocols,
+                heartbeat=25.0,
+                max_msg_size=16 * 1024 * 1024,
+            ) as remote_ws:
+
+                async def client_to_remote():
+                    async for msg in ws:
+                        if msg.type == WSMsgType.BINARY:
+                            await remote_ws.send_bytes(msg.data)
+                        elif msg.type == WSMsgType.TEXT:
+                            await remote_ws.send_str(msg.data)
+                        elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                            break
+                    await remote_ws.close()
+
+                async def remote_to_client():
+                    async for msg in remote_ws:
+                        if msg.type == WSMsgType.BINARY:
+                            await ws.send_bytes(msg.data)
+                        elif msg.type == WSMsgType.TEXT:
+                            await ws.send_str(msg.data)
+                        elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                            break
+                    if not ws.closed:
+                        await ws.close()
+
+                await asyncio.gather(client_to_remote(), remote_to_client(), return_exceptions=True)
+    except Exception:
+        if not ws.closed:
+            await ws.close(code=1011, message=b"Upstream Codespace unavailable")
+    return ws
+
+
 async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
     protocols = []
     offered = request.headers.get("Sec-WebSocket-Protocol", "")
@@ -273,6 +405,10 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
 
     ws = web.WebSocketResponse(protocols=protocols, max_msg_size=16 * 1024 * 1024, heartbeat=25.0)
     await ws.prepare(request)
+
+    upstream = extract_upstream_codespace(request)
+    if upstream:
+        return await bridge_upstream_websocket(ws, upstream, protocols)
 
     try:
         reader, writer = await asyncio.wait_for(

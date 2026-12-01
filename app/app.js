@@ -44,10 +44,14 @@ import {
 } from "./iso9660.js";
 import { ScreenInput } from "./input.js";
 import {
+    CLOUD_PROVIDER_QUOTAS,
     NoVncEngine,
+    RENDER_DEFAULT_URL,
+    buildBridgedCodespaceEndpoint,
     fetchVaultSaveMeta,
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
+    wakeOrDiscoverGithubCodespace,
 } from "./novnc.js";
 import { SessionStore, autoSaveIdFor } from "./sessions.js";
 import {
@@ -110,7 +114,13 @@ const dom = {
     launchSummary: $("launch-summary"),
     novncCloudPanel: $("novnc-cloud-panel"),
     novncStatusPill: $("novnc-status-pill"),
+    cloudProviderGrid: $("cloud-provider-grid"),
+    btnProviderRender: $("btn-provider-render"),
+    btnProviderCodespace: $("btn-provider-codespace"),
+    btnProviderWasm: $("btn-provider-wasm"),
+    codespaceSubstatus: $("codespace-substatus"),
     novncUrlInput: $("novnc-url-input"),
+    ghCodespaceTokenInput: $("gh-codespace-token-input"),
     btnNovncConnect: $("btn-novnc-connect"),
     btnNovncClear: $("btn-novnc-clear"),
     novncSetupDetails: $("novnc-setup-details"),
@@ -234,22 +244,48 @@ const novncEngine = new NoVncEngine({ container: dom.novncContainer });
 
 const savedPrefs = readStoredJson(PREFS_KEY, readStoredJson("antix-webvm:prefs:v3", {}));
 const initialEntry = getEntry(savedPrefs.editionId) || getDefaultEntry();
-const DEFAULT_NOVNC_SPACE = (() => {
-    if (typeof process !== "undefined" && process?.versions?.node) return "";
-    const host = globalThis.location?.hostname || "";
-    if (/\.(app\.github\.dev|onrender\.com)$/i.test(host)) {
-        return globalThis.location.origin;
-    }
-    return "https://antix-novnc-vm.onrender.com";
-})();
+const isNodeRuntime = typeof process !== "undefined" && Boolean(process?.versions?.node);
+const currentHost = globalThis.location?.hostname || "";
+const isOnCodespaceOrigin = /\.app\.github\.dev$/i.test(currentHost);
+const isOnRenderOrigin = /\.onrender\.com$/i.test(currentHost);
+
+const defaultRenderUrl = isOnRenderOrigin ? globalThis.location.origin : RENDER_DEFAULT_URL;
 const cleanedSavedNovnc = /rerebankole[/-]antix-vnc/i.test(savedPrefs.novncUrl || "")
     ? ""
     : (savedPrefs.novncUrl || "");
+const savedCodespaceUrl = isOnCodespaceOrigin
+    ? globalThis.location.origin
+    : (savedPrefs.codespaceUrl || (/\.app\.github\.dev/i.test(cleanedSavedNovnc) ? cleanedSavedNovnc : ""));
+const initialProvider = isNodeRuntime
+    ? "wasm"
+    : (["render", "codespace", "wasm"].includes(savedPrefs.cloudProvider)
+        ? savedPrefs.cloudProvider
+        : (savedPrefs.novncDisabled ? "wasm" : (isOnCodespaceOrigin ? "codespace" : "render")));
+
+function resolveProviderRawUrl(provider, renderUrl, codespaceUrl) {
+    if (provider === "wasm") return "";
+    if (provider === "codespace") {
+        if (codespaceUrl) {
+            const bridged = buildBridgedCodespaceEndpoint(codespaceUrl, {
+                bridgeBaseUrl: renderUrl || RENDER_DEFAULT_URL,
+                currentHostname: currentHost,
+            });
+            if (bridged.ok) return bridged.wsUrl;
+        }
+        // Fallback to Render so Boot always works even if Codespace URL isn't entered yet
+        return renderUrl || RENDER_DEFAULT_URL;
+    }
+    return renderUrl || RENDER_DEFAULT_URL;
+}
 
 const state = {
     editionId: initialEntry.id,
-    novncDisabled: Boolean(savedPrefs.novncDisabled),
-    novncUrl: savedPrefs.novncDisabled ? "" : (cleanedSavedNovnc || DEFAULT_NOVNC_SPACE),
+    cloudProvider: initialProvider, // render | codespace | wasm
+    renderUrl: savedPrefs.renderUrl || defaultRenderUrl,
+    codespaceUrl: savedCodespaceUrl,
+    ghCodespaceToken: savedPrefs.ghCodespaceToken || "",
+    novncDisabled: initialProvider === "wasm",
+    novncUrl: resolveProviderRawUrl(initialProvider, savedPrefs.renderUrl || defaultRenderUrl, savedCodespaceUrl),
     novncSaveKey: getOrCreateSaveKey(savedPrefs.novncSaveKey || ""),
     novncCloudMeta: null,
     savingNovnc: false,
@@ -300,7 +336,7 @@ function getNovncEndpoint() {
 }
 
 function isNovncConfigured() {
-    return getNovncEndpoint().ok;
+    return state.cloudProvider !== "wasm" && getNovncEndpoint().ok;
 }
 
 function isAnyVmActive() {
@@ -549,6 +585,10 @@ function hideAlert() {
 function savePrefs() {
     storeJson(PREFS_KEY, {
         editionId: state.editionId,
+        cloudProvider: state.cloudProvider,
+        renderUrl: state.renderUrl,
+        codespaceUrl: state.codespaceUrl,
+        ghCodespaceToken: state.ghCodespaceToken,
         novncDisabled: state.novncDisabled,
         novncUrl: state.novncUrl,
         novncSaveKey: state.novncSaveKey,
@@ -688,31 +728,79 @@ function applyHardwarePreset(presetId) {
     showAlert(`Applied "${p.label}". ${snapNote}`, { tone: "info", autoHideMs: 4200 });
 }
 
+function selectCloudProvider(providerId) {
+    const next = ["render", "codespace", "wasm"].includes(providerId) ? providerId : "render";
+    state.cloudProvider = next;
+    state.novncDisabled = next === "wasm";
+    state.novncUrl = resolveProviderRawUrl(next, state.renderUrl, state.codespaceUrl);
+    if (next === "wasm") {
+        state.novncCloudMeta = null;
+        scheduleIdleBootWarmup();
+    } else {
+        refreshNoVncVaultMeta().catch(() => {});
+    }
+    savePrefs();
+    syncUiFromState();
+}
+
 function syncUiFromState() {
     const entry = getEntry(state.editionId) || getDefaultEntry();
     const isCustomOs = entry.kind === "custom-os";
     const activePreset = getBootPreset(state.bootProfileId);
     const novncEp = getNovncEndpoint();
-    const useNovnc = novncEp.ok;
+    const useNovnc = novncEp.ok && state.cloudProvider !== "wasm";
+    const quota = CLOUD_PROVIDER_QUOTAS[state.cloudProvider] || CLOUD_PROVIDER_QUOTAS.render;
 
     if (dom.novncCloudPanel) {
         dom.novncCloudPanel.dataset.connected = String(useNovnc);
     }
+    if (dom.btnProviderRender) {
+        dom.btnProviderRender.setAttribute("aria-checked", String(state.cloudProvider === "render"));
+    }
+    if (dom.btnProviderCodespace) {
+        dom.btnProviderCodespace.setAttribute("aria-checked", String(state.cloudProvider === "codespace"));
+    }
+    if (dom.btnProviderWasm) {
+        dom.btnProviderWasm.setAttribute("aria-checked", String(state.cloudProvider === "wasm"));
+    }
+    if (dom.codespaceSubstatus) {
+        if (state.codespaceUrl) {
+            const csEp = normalizeNoVncEndpoint(state.codespaceUrl);
+            dom.codespaceSubstatus.textContent = csEp.ok
+                ? `Linked (${csEp.hostLabel}) · Auto-falls back to Render if off`
+                : "16 GB RAM (30h) · Auto-falls back to Render if off";
+        } else if (state.ghCodespaceToken) {
+            dom.codespaceSubstatus.textContent = "API Auto-Wake ON · Turns on Codespace automatically";
+        } else {
+            dom.codespaceSubstatus.textContent = "16 GB RAM (30h) · Auto-falls back to Render if off";
+        }
+    }
     if (dom.novncUrlInput && document.activeElement !== dom.novncUrlInput) {
-        dom.novncUrlInput.value = state.novncUrl;
+        dom.novncUrlInput.value = state.cloudProvider === "codespace"
+            ? (state.codespaceUrl || "")
+            : (state.cloudProvider === "render" ? state.renderUrl : "");
+    }
+    if (dom.ghCodespaceTokenInput && document.activeElement !== dom.ghCodespaceTokenInput) {
+        dom.ghCodespaceTokenInput.value = state.ghCodespaceToken || "";
     }
     if (dom.novncSaveKeyInput && document.activeElement !== dom.novncSaveKeyInput) {
         dom.novncSaveKeyInput.value = state.novncSaveKey;
     }
     if (dom.novncStatusPill) {
-        dom.novncStatusPill.textContent = useNovnc ? `Ready · ${novncEp.host}` : "Paste .hf.space URL";
+        if (state.cloudProvider === "render") {
+            dom.novncStatusPill.textContent = `Active · Render (${quota.hoursBadge})`;
+        } else if (state.cloudProvider === "codespace") {
+            dom.novncStatusPill.textContent = `Active · Codespace (${quota.hoursBadge})`;
+        } else {
+            dom.novncStatusPill.textContent = "Active · Browser WASM (∞ Free hrs)";
+        }
         dom.novncStatusPill.dataset.ready = String(useNovnc);
     }
     if (dom.btnNovncClear) {
         dom.btnNovncClear.hidden = !useNovnc;
     }
     if (dom.btnNovncConnect) {
-        dom.btnNovncConnect.textContent = useNovnc ? "Connected" : "Use noVNC";
+        dom.btnNovncConnect.textContent = "Save URL";
     }
 
     dom.editionSelect.value = entry.id;
@@ -728,14 +816,18 @@ function syncUiFromState() {
     }
 
     if (useNovnc) {
-        dom.launchEyebrow.textContent = "Zero-Expiration Native Cloud Desktop · noVNC + Supabase Vault";
-        dom.launchTitle.textContent = "antiX / IceWM 16 GB Cloud VM";
-        dom.launchArch.textContent = "2× x86_64";
-        dom.launchSummary.textContent =
-            "Runs on native x86_64 Docker hardware (2 vCPUs, 16 GB RAM, 50 GB SSD) over encrypted WebSocket noVNC — boots in <3s and saves /home/demo permanently to Supabase whenever you press Save VM.";
-        dom.specCpu.textContent = "2× Native x86_64";
-        dom.specRam.textContent = "16,384 MB Native";
-        dom.specSsd.textContent = "50 GB SSD · noVNC";
+        const isCs = state.cloudProvider === "codespace";
+        dom.launchEyebrow.textContent = `${quota.name} · ${quota.hoursBadge} · Shared Supabase Save Vault`;
+        dom.launchTitle.textContent = isCs
+            ? "antiX / IceWM 16 GB Codespace VM"
+            : "antiX / IceWM Render Cloud VM";
+        dom.launchArch.textContent = isCs ? "4× x86_64" : "8× EPYC";
+        dom.launchSummary.textContent = isCs
+            ? "16 GB RAM / 4 vCPU GitHub Codespace (120 free core-hrs/mo = 30h @ 16G or 60h @ 8G). You never have to manually turn Codespace on — if it's asleep, Boot either auto-wakes it via API or seamlessly boots on Render Cloud with your same saved files!"
+            : "Render Free Docker Cloud (750 free hrs/mo — 31+ full days every month, renewing forever). Self-wakes automatically when you press Boot without GitHub Codespaces ever needing to be turned on!";
+        dom.specCpu.textContent = isCs ? "4× Native x86_64" : "8× AMD EPYC";
+        dom.specRam.textContent = isCs ? "16,384 MB Native" : "750 hrs/mo Free";
+        dom.specSsd.textContent = isCs ? "32 GB SSD · noVNC" : "69 GB NVMe · noVNC";
         dom.specLogin.textContent = "demo / demo";
     } else {
         dom.launchEyebrow.textContent = isCustomOs
@@ -1136,11 +1228,6 @@ async function startOrResumeMachine() {
 
 async function bootNoVncMachine({ autoRestore = true } = {}) {
     if (isAnyVmActive()) return;
-    const ep = getNovncEndpoint();
-    if (!ep.ok) {
-        showAlert(ep.reason || "Paste your Hugging Face Space URL first.");
-        return;
-    }
     cancelIdleWarmup();
     hideAlert();
     setDrawerOpen(false);
@@ -1150,30 +1237,104 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
     if (dom.novncContainer) dom.novncContainer.hidden = false;
     syncTransportState();
 
+    const fallbackRenderUrl = state.renderUrl || RENDER_DEFAULT_URL;
+    let targetRawUrl = state.novncUrl || fallbackRenderUrl;
+    let usedRenderFallback = false;
+
     try {
+        if (state.cloudProvider === "codespace") {
+            // 1. Optional 0-click GitHub REST API discovery + auto-wake
+            if (state.ghCodespaceToken) {
+                showLoading("Checking / waking 16 GB GitHub Codespace via GitHub API…", "api.github.com", 0.25);
+                const ghRes = await wakeOrDiscoverGithubCodespace({
+                    token: state.ghCodespaceToken,
+                    currentUrl: state.codespaceUrl,
+                    onStatus: (msg) => showLoading(msg, "GitHub Codespaces", 0.45),
+                });
+                if (ghRes.ok && ghRes.portUrl) {
+                    state.codespaceUrl = ghRes.portUrl;
+                    state.novncUrl = resolveProviderRawUrl("codespace", state.renderUrl, state.codespaceUrl);
+                    savePrefs();
+                    syncUiFromState();
+                }
+            }
+
+            if (state.codespaceUrl) {
+                const bridged = buildBridgedCodespaceEndpoint(state.codespaceUrl, {
+                    bridgeBaseUrl: fallbackRenderUrl,
+                    currentHostname: currentHost,
+                });
+                targetRawUrl = bridged.ok ? bridged.wsUrl : fallbackRenderUrl;
+            } else {
+                targetRawUrl = fallbackRenderUrl;
+                usedRenderFallback = true;
+            }
+        }
+
+        let ep = normalizeNoVncEndpoint(targetRawUrl);
+        if (!ep.ok) {
+            targetRawUrl = fallbackRenderUrl;
+            ep = normalizeNoVncEndpoint(targetRawUrl);
+            usedRenderFallback = true;
+        }
+
         showLoading(
-            autoRestore ? "Waking 16 GB Cloud VM & checking Supabase Vault…" : "Connecting to 16 GB noVNC Cloud…",
-            ep.host,
-            0.35,
+            autoRestore ? "Waking Cloud VM & checking Supabase Save Vault…" : "Connecting to noVNC Cloud…",
+            ep.hostLabel || ep.host,
+            0.4,
         );
-        const res = await novncEngine.start({
-            endpointUrl: state.novncUrl,
-            saveKey: state.novncSaveKey,
-            autoRestore,
-            scaleViewport: true,
-            onStatus: (msg) => showLoading(msg, ep.host, 0.72),
-        });
+
+        let res;
+        try {
+            res = await novncEngine.start({
+                endpointUrl: targetRawUrl,
+                saveKey: state.novncSaveKey,
+                autoRestore,
+                scaleViewport: true,
+                onStatus: (msg) => showLoading(msg, ep.hostLabel || ep.host, 0.72),
+            });
+        } catch (primaryErr) {
+            // Smart Auto-Fallback: If GitHub Codespace is turned off/asleep, seamlessly boot on Render Cloud!
+            if (state.cloudProvider === "codespace" && !usedRenderFallback) {
+                usedRenderFallback = true;
+                const renderEp = normalizeNoVncEndpoint(fallbackRenderUrl);
+                logEvent(`Codespace asleep (${primaryErr?.message || "offline"}) — auto-falling back to Render Cloud.`);
+                showLoading(
+                    "Codespace is asleep — auto-booting on Render Cloud (750 hrs/mo)…",
+                    renderEp.host,
+                    0.55,
+                );
+                ep = renderEp;
+                res = await novncEngine.start({
+                    endpointUrl: fallbackRenderUrl,
+                    saveKey: state.novncSaveKey,
+                    autoRestore,
+                    scaleViewport: true,
+                    onStatus: (msg) => showLoading(msg, renderEp.host, 0.78),
+                });
+            } else {
+                throw primaryErr;
+            }
+        }
+
         hideLoading();
         const elapsedSec = ((performance.now() - state.bootStartedAt) / 1000).toFixed(2);
         const restored = res?.wakeInfo?.restore?.restored;
+        const activeHost = ep.hostLabel || ep.host;
+        if (usedRenderFallback) {
+            showAlert(
+                "GitHub Codespace is currently asleep — automatically booted on Render Cloud (750 hrs/mo) with your shared Supabase Save Vault so you never have to turn Codespace on manually!",
+                { tone: "info", autoHideMs: 6500 },
+            );
+        }
         if (restored) {
             dom.metricSave.textContent = "Cloud restored";
-            logEvent(`Connected 16 GB noVNC (${ep.host}) + restored /home/demo in ${elapsedSec}s`);
+            logEvent(`Connected noVNC (${activeHost}) + restored /home/demo in ${elapsedSec}s`);
         } else {
-            logEvent(`Connected 16 GB noVNC (${ep.host}) in ${elapsedSec}s`);
+            logEvent(`Connected noVNC (${activeHost}) in ${elapsedSec}s`);
         }
-        dom.metricStream.textContent = `noVNC WSS · ${ep.host}`;
-        dom.capturePill.textContent = "Live 16 GB noVNC Desktop · Click Save VM anytime";
+        dom.metricStream.textContent = `noVNC WSS · ${activeHost}`;
+        dom.capturePill.textContent = `Live Cloud Desktop (${activeHost}) · Click Save VM anytime`;
     } catch (error) {
         hideLoading();
         if (dom.novncContainer) dom.novncContainer.hidden = true;
@@ -1843,12 +2004,16 @@ function attachLocalFile(file) {
 function applyNovncUrlInput() {
     const raw = (dom.novncUrlInput?.value || "").trim();
     if (!raw) {
-        state.novncDisabled = true;
-        state.novncUrl = "";
-        state.novncCloudMeta = null;
-        savePrefs();
-        syncUiFromState();
-        showAlert("Switched back to offline browser WASM mode.", { tone: "info", autoHideMs: 3000 });
+        if (state.cloudProvider === "codespace") {
+            state.codespaceUrl = "";
+            state.novncUrl = resolveProviderRawUrl("codespace", state.renderUrl, "");
+            savePrefs();
+            syncUiFromState();
+            showAlert("Cleared Codespace URL — Codespace tab will auto-fall back to Render Cloud until linked.", { tone: "info", autoHideMs: 3600 });
+            return;
+        }
+        selectCloudProvider("wasm");
+        showAlert("Switched to offline browser WASM mode.", { tone: "info", autoHideMs: 3000 });
         return;
     }
     const ep = normalizeNoVncEndpoint(raw);
@@ -1856,19 +2021,27 @@ function applyNovncUrlInput() {
         showAlert(ep.reason);
         return;
     }
-    state.novncDisabled = false;
-    state.novncUrl = raw;
-    savePrefs();
+    if (ep.isCodespace) {
+        state.codespaceUrl = ep.httpBase;
+        selectCloudProvider("codespace");
+    } else {
+        state.renderUrl = ep.httpBase;
+        selectCloudProvider("render");
+    }
     if (dom.novncSetupDetails) dom.novncSetupDetails.open = false;
-    syncUiFromState();
-    refreshNoVncVaultMeta().catch(() => {});
     showAlert(
-        `Connected noVNC endpoint (${ep.host})! Press Boot anytime for <3s native Linux.`,
+        `Saved ${ep.isCodespace ? "GitHub Codespace" : "Render Cloud"} endpoint (${ep.hostLabel || ep.host})! Press Boot anytime.`,
         { tone: "info", autoHideMs: 4200 },
     );
 }
 
 function bindEvents() {
+    dom.cloudProviderGrid?.addEventListener("click", (e) => {
+        const card = e.target.closest("[data-provider]");
+        if (!card || isAnyVmActive()) return;
+        selectCloudProvider(card.dataset.provider);
+    });
+
     dom.btnNovncConnect?.addEventListener("click", () => applyNovncUrlInput());
     dom.novncUrlInput?.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
@@ -1876,14 +2049,18 @@ function bindEvents() {
             applyNovncUrlInput();
         }
     });
-    dom.btnNovncClear?.addEventListener("click", () => {
-        state.novncDisabled = true;
-        state.novncUrl = "";
-        state.novncCloudMeta = null;
-        if (dom.novncUrlInput) dom.novncUrlInput.value = "";
+    dom.ghCodespaceTokenInput?.addEventListener("change", (e) => {
+        state.ghCodespaceToken = (e.target.value || "").trim();
         savePrefs();
         syncUiFromState();
-        scheduleIdleBootWarmup();
+        if (state.ghCodespaceToken) {
+            showAlert("Saved GitHub Auto-Wake Token in browser storage — Codespaces can now auto-start when sleeping!", { tone: "info", autoHideMs: 4200 });
+        } else {
+            showAlert("Cleared GitHub Auto-Wake Token (Render auto-fallback remains active).", { tone: "info", autoHideMs: 3200 });
+        }
+    });
+    dom.btnNovncClear?.addEventListener("click", () => {
+        selectCloudProvider("wasm");
     });
 
     dom.novncSaveKeyInput?.addEventListener("change", (e) => {
