@@ -73,14 +73,95 @@ prog "Terminal" utilities-terminal lxterminal --working-directory=$HOME/Workspac
 prog "Files" system-file-manager pcmanfm $HOME
 prog "Browser" web-browser $BROWSER_CMD
 prog "Monitor" utilities-system-monitor lxterminal -e htop
+prog "About" help-about $HOME/bin/fusion-about
 EOF
 fi
+
+# ---------------------------------------------------------------------------
+# FusionOS desktop session: custom UI systems layered on real Debian.
+# (IceWM = the window manager base; everything below is our own OS chrome.)
+# ---------------------------------------------------------------------------
+
+# About This PC — the Win/macOS "About" element, backed by real /proc data.
+mkdir -p "$HOME/bin"
+cat > "$HOME/bin/fusion-about" <<'AFEOF'
+#!/usr/bin/env bash
+GPU_LINE="$(glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string/{print $2; exit}')"
+echo "▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄"
+echo "█   F U S I O N O S   1.0     █"
+echo "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"
+echo " Windows + macOS + Linux hybrid — a real x86_64 OS"
+echo " Base   : Debian GNU/Linux · kernel $(uname -r)"
+echo " CPU    : $(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo) × $(nproc)"
+echo " RAM    : $(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%.0f MB total, %.0f MB free", t/1024, a/1024}' /proc/meminfo)"
+echo " GPU    : ${GPU_LINE:-Mesa llvmpipe (software, emulated on CPU)}"
+echo " Screen : 1366×768 @ 60 FPS (Xtigervnc)"
+echo " Shell  : IceWM + FusionOS dark theme + custom menu"
+echo
+read -r -p "Press Enter to close…" _
+AFEOF
+chmod +x "$HOME/bin/fusion-about"
+
+# Regenerate/apply wallpaper helper (menu: Settings → Reload Wallpaper).
+cat > "$HOME/bin/fusion-wallpaper" <<'WPEOF'
+#!/usr/bin/env bash
+if command -v xwallpaper >/dev/null 2>&1 && [ -f "$HOME/fusionos-wallpaper.png" ]; then
+    xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null && exit 0
+fi
+xsetroot -solid "#0b1120" 2>/dev/null || true
+WPEOF
+chmod +x "$HOME/bin/fusion-wallpaper"
+
+# Branded wallpaper: dark gradient + FusionOS diamond logo (generated once
+# per boot; ImageMagick ships in the image, falls back to solid color).
+if command -v convert >/dev/null 2>&1 && [ ! -f "$HOME/fusionos-wallpaper.png" ]; then
+    convert -size 1366x768 gradient:'#0b1120-#1e293b' \
+        -fill '#38bdf8' -stroke none -draw "polygon 683,268 739,324 683,380 627,324" \
+        -fill '#0f172a' -draw "polygon 683,292 715,324 683,356 651,324" \
+        -fill none -stroke '#38bdf8' -strokewidth 2 -draw "line 480,414 886,414" \
+        -stroke none -font DejaVu-Sans-Bold -pointsize 52 -fill '#f8fafc' \
+        -gravity center -annotate +0+96 "FusionOS" \
+        -font DejaVu-Sans -pointsize 17 -fill '#94a3b8' \
+        -annotate +0+152 "Windows + macOS + Linux  ·  real Debian x86_64" \
+        "$HOME/fusionos-wallpaper.png" >/dev/null 2>&1 || true
+fi
+
+# Root menu — the Windows/Start-style menu system for the session.
+cat > "$HOME/.icewm/menu" <<MFEOF
+# FusionOS root menu — custom UI system on the real Debian base
+prog "Firefox Browser" web-browser firefox-esr
+prog "Terminal" utilities-terminal lxterminal --working-directory=$HOME/Workspace
+prog "File Manager" system-file-manager pcmanfm $HOME
+separator
+submenu "System Tools" {
+    prog "Task Monitor (htop)" utilities-system-monitor lxterminal -e htop
+    prog "GPU Benchmark (glxgears)" applications-games glxgears -geometry 640x480
+    prog "GPU Info (glxinfo)" video-display lxterminal -e glxinfo -B
+    prog "About This PC" help-about $HOME/bin/fusion-about
+}
+submenu "Settings" {
+    prog "Display Info (xrandr)" preferences-desktop-display lxterminal -e xrandr
+    prog "Reload Wallpaper" preferences-desktop-wallpaper $HOME/bin/fusion-wallpaper
+}
+submenu "Places" {
+    prog "Home" folder-home pcmanfm $HOME
+    prog "Documents" folder-documents pcmanfm $HOME/Documents
+    prog "Workspace" folder-workspaces pcmanfm $HOME/Workspace
+    prog "Desktop" folder-desktop pcmanfm $HOME/Desktop
+}
+separator
+prog "Restart Desktop" view-refresh icewm -r
+MFEOF
 
 cat > "$HOME/.vnc/xstartup" <<'EOF'
 #!/bin/sh
 unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
-xsetroot -solid "#0b1120" 2>/dev/null || true
+if command -v xwallpaper >/dev/null 2>&1 && [ -f "$HOME/fusionos-wallpaper.png" ]; then
+    xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null || xsetroot -solid "#0b1120" 2>/dev/null || true
+else
+    xsetroot -solid "#0b1120" 2>/dev/null || true
+fi
 if command -v dbus-launch >/dev/null 2>&1; then
     exec dbus-launch --exit-with-session icewm-session
 fi

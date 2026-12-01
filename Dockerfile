@@ -34,6 +34,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglx-mesa0 \
     libgl1 \
     mesa-utils \
+    imagemagick \
+    xwallpaper \
     fonts-dejavu-core \
     sudo \
     tar \

@@ -467,3 +467,24 @@ test("GPU emulator stack: Mesa llvmpipe cloud GPU + browser GPU card", () => {
         "16 GB pill must apply the extreme16 ceiling preset");
     assert.match(appSrc, /gpu-emu-mode/, "app must drive the GPU Emulator card");
 });
+
+test("FusionOS desktop session: custom UI systems on the real Debian base", () => {
+    const startSrc = fs.readFileSync(path.join(ROOT, "cloud-vm/start-container.sh"), "utf8");
+    const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
+
+    // Start-menu style root menu with structured submenus (Win/macOS UI system).
+    assert.match(startSrc, /\.icewm\/menu/, "boot must install the FusionOS root menu");
+    assert.match(startSrc, /submenu "System Tools" \{/, "menu must have a System Tools submenu");
+    assert.match(startSrc, /submenu "Settings" \{/, "menu must have a Settings submenu");
+    assert.match(startSrc, /About This PC/, "menu must expose the About element");
+
+    // About This PC backed by real /proc + GPU data, and wallpaper branding.
+    assert.match(startSrc, /fusion-about/, "boot must install the About This PC script");
+    assert.match(startSrc, /OpenGL renderer/, "About must report the real GPU renderer");
+    assert.match(startSrc, /fusionos-wallpaper\.png/, "boot must generate the branded wallpaper");
+    assert.match(startSrc, /xwallpaper/, "session must apply the wallpaper via xwallpaper");
+
+    // Image ships the tools that make the custom desktop possible.
+    assert.match(dockerfile, /imagemagick/, "Dockerfile must ship ImageMagick (wallpaper + screenshots)");
+    assert.match(dockerfile, /xwallpaper/, "Dockerfile must ship xwallpaper");
+});
