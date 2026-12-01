@@ -11,10 +11,12 @@ export DISPLAY=:1
 export VNC_PORT="${VNC_PORT:-45901}"
 
 # Kill Render's port detector (it bare-connects every listening port,
-# which is what fills Xtigervnc's security-failure counter).
+# which is what fills Xtigervnc's security-failure counter). Plain pkill
+# only — the container has no_new_privs, so sudo NEVER works here, and
+# the detector runs as the same user (demo) anyway.
 rm_detector() {
     pkill -x portdetectorv2 2>/dev/null || true
-    sudo -n rm -f /portdetectorv2 2>/dev/null || rm -f /portdetectorv2 2>/dev/null || true
+    rm -f /portdetectorv2 2>/dev/null || true
 }
 rm_detector
 

@@ -789,20 +789,20 @@ async def _detector_guard(app: web.Application) -> None:
     """
     while True:
         try:
+            # Plain pkill/rm only: the container runs with no_new_privs, so
+            # sudo can never gain root here, and the detector runs as demo.
             subprocess.run(
-                ["sudo", "-n", "pkill", "-x", "portdetectorv2"],
+                ["pkill", "-x", "portdetectorv2"],
                 capture_output=True,
                 timeout=3,
             )
-            if pathlib.Path("/portdetectorv2").exists():
-                subprocess.run(
-                    ["sudo", "-n", "rm", "-f", "/portdetectorv2"],
-                    capture_output=True,
-                    timeout=3,
-                )
+            pathlib.Path("/portdetectorv2").unlink(missing_ok=True)
         except Exception:
             pass
-        await asyncio.sleep(10)
+        # 2 s: the platform starts the detector right after the service
+        # becomes healthy, and Xtigervnc blacklists after only ~3-5 bare
+        # probes — kill fast enough that it never reaches the threshold.
+        await asyncio.sleep(2)
 
 
 def create_app() -> web.Application:
