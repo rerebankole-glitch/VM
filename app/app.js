@@ -12,6 +12,14 @@
  */
 
 import {
+    changeOwnerPassword,
+    clearOwnerToken,
+    fetchOwnerAuthStatus,
+    getStoredOwnerToken,
+    loginOwnerPassword,
+    setupOwnerPassword,
+} from "./auth.js";
+import {
     ANTIX_BOOT_PRESETS,
     CATALOG,
     COMPATIBLE_OS_MATRIX,
@@ -21,6 +29,7 @@ import {
     getDefaultEntry,
     getEntry,
 } from "./catalog.js";
+import { FusionOsEngine } from "./fusion-os.js";
 import {
     BOOT_ORDERS,
     CPUID_LEVEL_CHOICES,
@@ -82,6 +91,18 @@ const AUTOSAVE_INTERVAL_MS = 180_000; // 3 minutes
 const $ = (id) => document.getElementById(id);
 
 const dom = {
+    appShell: $("app-shell"),
+    ownerLockScreen: $("owner-lock-screen"),
+    ownerLockBadge: $("owner-lock-badge"),
+    ownerLockTitle: $("owner-lock-title"),
+    ownerLockSub: $("owner-lock-sub"),
+    ownerLockForm: $("owner-lock-form"),
+    ownerPasswordInput: $("owner-password-input"),
+    ownerConfirmGroup: $("owner-confirm-group"),
+    ownerConfirmInput: $("owner-confirm-input"),
+    ownerLockError: $("owner-lock-error"),
+    btnOwnerSubmit: $("btn-owner-submit"),
+
     editionSelect: $("edition-select"),
     vmStateBadge: $("vm-state-badge"),
     vmStateLabel: $("vm-state-label"),
@@ -90,6 +111,7 @@ const dom = {
     btnPause: $("btn-pause"),
     btnRestart: $("btn-restart"),
     btnStop: $("btn-stop"),
+    guestToolsMenu: $("guest-tools-menu"),
     btnSendEnter: $("btn-send-enter"),
     btnCad: $("btn-cad"),
     btnLockMouse: $("btn-lock-mouse"),
@@ -99,10 +121,12 @@ const dom = {
     btnFullscreen: $("btn-fullscreen"),
     btnOsGuide: $("btn-os-guide"),
     btnSettings: $("btn-settings"),
+    btnLockSite: $("btn-lock-site"),
 
     viewport: $("viewport"),
     screenContainer: $("screen_container"),
     novncContainer: $("novnc_container"),
+    fusionContainer: $("fusion_container"),
     alertBanner: $("alert-banner"),
     alertText: $("alert-text"),
     btnDismissAlert: $("btn-dismiss-alert"),
@@ -132,6 +156,7 @@ const dom = {
     specRam: $("spec-ram"),
     specSsd: $("spec-ssd"),
     specLogin: $("spec-login"),
+    bootProfileBar: $("boot-profile-bar"),
     bootProfileHeading: $("boot-profile-heading"),
     btnHeroBalanced: $("btn-hero-balanced"),
     btnHeroOverdrive: $("btn-hero-overdrive"),
@@ -140,6 +165,7 @@ const dom = {
     turboCacheBadge: $("turbo-cache-badge"),
     btnClearLocalSource: $("btn-clear-local-source"),
     btnHeroBoot: $("btn-hero-boot"),
+    btnHeroX11Boot: $("btn-hero-x11-boot"),
     btnHeroColdBoot: $("btn-hero-cold-boot"),
     btnHeroResume: $("btn-hero-resume"),
     quickIsoInput: $("quick-iso-input"),
@@ -162,6 +188,11 @@ const dom = {
     drawerBackdrop: $("drawer-backdrop"),
     settingsDrawer: $("settings-drawer"),
     btnCloseDrawer: $("btn-close-drawer"),
+
+    ownerOldPassword: $("owner-old-password"),
+    ownerNewPassword: $("owner-new-password"),
+    btnChangeOwnerPassword: $("btn-change-owner-password"),
+    btnDrawerLock: $("btn-drawer-lock"),
 
     autosaveBadge: $("autosave-badge"),
     novncSaveKeyInput: $("novnc-save-key-input"),
@@ -241,10 +272,26 @@ const isoCache = new IsoBlockCache();
 const sessionStore = new SessionStore();
 const engine = new VmEngine({ screenContainer: dom.screenContainer });
 const novncEngine = new NoVncEngine({ container: dom.novncContainer });
+const fusionEngine = new FusionOsEngine({
+    container: dom.fusionContainer,
+    onLaunchX11: () => {
+        if (!fusionEngine.isActive) return;
+        powerOffMachine()
+            .then(() => bootNoVncMachine({ autoRestore: true }))
+            .catch((err) => showAlert(err?.message || String(err)));
+    },
+    onLockRequest: () => {
+        lockOwnerWorkstation().catch(() => {});
+    },
+    onSaveRequest: () => {
+        saveFusionCloudState().catch((err) => showAlert(err?.message || String(err)));
+    },
+});
 
-const savedPrefs = readStoredJson(PREFS_KEY, readStoredJson("antix-webvm:prefs:v3", {}));
-const initialEntry = getEntry(savedPrefs.editionId) || getDefaultEntry();
 const isNodeRuntime = typeof process !== "undefined" && Boolean(process?.versions?.node);
+const savedPrefs = readStoredJson(PREFS_KEY, readStoredJson("antix-webvm:prefs:v3", {}));
+const initialEntry = getEntry(savedPrefs.editionId)
+    || (isNodeRuntime ? getDefaultEntry() : (getEntry("fusion-os-hybrid") || getDefaultEntry()));
 const currentHost = globalThis.location?.hostname || "";
 const isOnCodespaceOrigin = /\.app\.github\.dev$/i.test(currentHost);
 const isOnRenderOrigin = /\.onrender\.com$/i.test(currentHost);
@@ -279,6 +326,10 @@ function resolveProviderRawUrl(provider, renderUrl, codespaceUrl) {
 }
 
 const state = {
+    ownerToken: getStoredOwnerToken(),
+    ownerInitialized: false,
+    ownerLocked: !isNodeRuntime,
+
     editionId: initialEntry.id,
     cloudProvider: initialProvider, // render | codespace | wasm
     renderUrl: savedPrefs.renderUrl || defaultRenderUrl,
@@ -289,6 +340,7 @@ const state = {
     novncSaveKey: getOrCreateSaveKey(savedPrefs.novncSaveKey || ""),
     novncCloudMeta: null,
     savingNovnc: false,
+    savingFusion: false,
 
     sourceMode: "stream", // stream | file | url
     localFile: null,
@@ -340,20 +392,118 @@ function isNovncConfigured() {
 }
 
 function isAnyVmActive() {
-    return engine.isActive || novncEngine.isActive;
+    return engine.isActive || novncEngine.isActive || fusionEngine.isActive;
+}
+
+function getActiveCloudHttpEndpoint() {
+    if (state.cloudProvider === "wasm" || state.ownerLocked) return null;
+    const ep = getNovncEndpoint();
+    return ep.ok ? ep : null;
+}
+
+function showOwnerLockScreen({ initialized = state.ownerInitialized, message = "" } = {}) {
+    state.ownerInitialized = Boolean(initialized);
+    state.ownerLocked = true;
+    if (dom.appShell) dom.appShell.dataset.locked = "true";
+    if (dom.ownerLockScreen) dom.ownerLockScreen.hidden = false;
+    if (dom.ownerConfirmGroup) dom.ownerConfirmGroup.hidden = Boolean(initialized);
+    if (dom.ownerLockBadge) {
+        dom.ownerLockBadge.textContent = initialized ? "Owner-Only Security" : "First-Time Owner Setup";
+    }
+    if (dom.ownerLockTitle) {
+        dom.ownerLockTitle.textContent = initialized
+            ? "Unlock Your Private Workstation"
+            : "Create Your Owner Password";
+    }
+    if (dom.ownerLockSub) {
+        dom.ownerLockSub.textContent = initialized
+            ? "Enter your private owner password to unlock FusionOS, your 16 GB Cloud Linux engines, and your Supabase Save Vault."
+            : "Choose a private owner password (6+ characters). Once set, nobody else can unlock your website, Cloud VMs, or saved files.";
+    }
+    if (dom.btnOwnerSubmit) {
+        dom.btnOwnerSubmit.textContent = initialized
+            ? "Unlock Workstation"
+            : "Set Owner Password & Unlock";
+    }
+    if (dom.ownerLockError) {
+        if (message) {
+            dom.ownerLockError.hidden = false;
+            dom.ownerLockError.textContent = message;
+        } else {
+            dom.ownerLockError.hidden = true;
+            dom.ownerLockError.textContent = "";
+        }
+    }
+    setTimeout(() => dom.ownerPasswordInput?.focus?.(), 30);
+}
+
+function unlockOwnerWorkstation(token = state.ownerToken) {
+    state.ownerToken = token || getStoredOwnerToken();
+    state.ownerInitialized = true;
+    state.ownerLocked = false;
+    if (dom.appShell) dom.appShell.dataset.locked = "false";
+    if (dom.ownerLockScreen) dom.ownerLockScreen.hidden = true;
+    if (dom.ownerLockError) dom.ownerLockError.hidden = true;
+    if (dom.ownerPasswordInput) dom.ownerPasswordInput.value = "";
+    if (dom.ownerConfirmInput) dom.ownerConfirmInput.value = "";
+    refreshNoVncVaultMeta().catch(() => {});
+}
+
+async function lockOwnerWorkstation(reason = "") {
+    if (isAnyVmActive()) {
+        await powerOffMachine().catch(() => {});
+    }
+    setDrawerOpen(false);
+    clearOwnerToken();
+    state.ownerToken = "";
+    showOwnerLockScreen({ initialized: state.ownerInitialized || true, message: reason });
+}
+
+async function initOwnerAuthGate() {
+    if (isNodeRuntime || !dom.ownerLockScreen) {
+        state.ownerLocked = false;
+        if (dom.appShell) dom.appShell.dataset.locked = "false";
+        return true;
+    }
+    if (dom.appShell) dom.appShell.dataset.locked = "true";
+    try {
+        const status = await fetchOwnerAuthStatus({ token: state.ownerToken });
+        state.ownerInitialized = Boolean(status.initialized);
+        if (status.authenticated && state.ownerToken) {
+            unlockOwnerWorkstation(state.ownerToken);
+            return true;
+        }
+        showOwnerLockScreen({ initialized: state.ownerInitialized });
+        return false;
+    } catch {
+        // If offline/unreachable, still require setup or local password prompt
+        showOwnerLockScreen({
+            initialized: Boolean(state.ownerToken),
+            message: "Connecting to Owner Security Vault… enter your password to continue.",
+        });
+        return false;
+    }
 }
 
 async function refreshNoVncVaultMeta() {
-    if (!isNovncConfigured() || (typeof process !== "undefined" && process?.versions?.node)) {
+    if (!isNovncConfigured() || isNodeRuntime || state.ownerLocked) {
         state.novncCloudMeta = null;
         return null;
     }
     try {
-        const res = await fetchVaultSaveMeta(state.novncSaveKey);
+        const res = await fetchVaultSaveMeta(state.novncSaveKey, {
+            ownerToken: state.ownerToken,
+        });
         state.novncCloudMeta = res.exists ? res.meta : null;
         syncSavedVmButtons();
         return state.novncCloudMeta;
-    } catch {
+    } catch (err) {
+        if (err?.code === "OWNER_AUTH_REQUIRED" || /OWNER_AUTH_REQUIRED/i.test(err?.message || "")) {
+            showOwnerLockScreen({
+                initialized: true,
+                message: "Your owner session expired — please unlock with your password.",
+            });
+        }
         return null;
     }
 }
@@ -627,12 +777,15 @@ function initControls() {
         `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.name)}</option>`
     ).join("");
 
-    dom.editionTabs.innerHTML = CATALOG.map((entry) => `
-        <button type="button" class="edition-tab" role="tab" data-edition="${escapeHtml(entry.id)}" data-custom="${entry.kind === "custom-os"}" aria-selected="${entry.id === state.editionId}">
+    dom.editionTabs.innerHTML = CATALOG.map((entry) => {
+        const sizeLabel = entry.kind === "fusion-os" ? "Instant Boot" : fmtBytes(entry.sizeBytes);
+        return `
+        <button type="button" class="edition-tab" role="tab" data-edition="${escapeHtml(entry.id)}" data-fusion="${entry.kind === "fusion-os"}" data-custom="${entry.kind === "custom-os"}" aria-selected="${entry.id === state.editionId}">
             <span class="edition-tab-name">${escapeHtml(entry.name)}</span>
-            <span class="edition-tab-meta">${escapeHtml(entry.edition)} · ${fmtBytes(entry.sizeBytes)}</span>
+            <span class="edition-tab-meta">${escapeHtml(entry.edition)} · ${sizeLabel}</span>
         </button>
-    `).join("");
+    `;
+    }).join("");
 
     dom.bootProfilePills.innerHTML = ANTIX_BOOT_PRESETS.map((preset) => `
         <button type="button" class="profile-pill" role="radio" data-boot-profile="${escapeHtml(preset.id)}" aria-checked="${preset.id === state.bootProfileId}" title="${escapeHtml(preset.description)}">
@@ -745,6 +898,7 @@ function selectCloudProvider(providerId) {
 
 function syncUiFromState() {
     const entry = getEntry(state.editionId) || getDefaultEntry();
+    const isFusionOs = entry.kind === "fusion-os";
     const isCustomOs = entry.kind === "custom-os";
     const activePreset = getBootPreset(state.bootProfileId);
     const novncEp = getNovncEndpoint();
@@ -815,7 +969,30 @@ function syncUiFromState() {
         btn.dataset.selected = String(btn.dataset.presetId === activePreset.id);
     }
 
-    if (useNovnc) {
+    if (isFusionOs) {
+        const isCs = state.cloudProvider === "codespace";
+        dom.launchEyebrow.textContent = "Custom Hybrid OS · Windows 11 + macOS + Linux";
+        dom.launchTitle.textContent = "FusionOS 1.0 Workstation";
+        dom.launchArch.textContent = "Hybrid 64";
+        dom.launchSummary.textContent = entry.summary;
+        dom.specCpu.textContent = useNovnc
+            ? (isCs ? "4× Cloud + UI" : "8× EPYC + UI")
+            : "Hybrid Native";
+        dom.specRam.textContent = useNovnc ? "16 GB Cloud Shell" : "Zero-Overhead";
+        dom.specSsd.textContent = "Supabase Vault + VFS";
+        dom.specLogin.textContent = "owner (Protected)";
+    } else if (isCustomOs) {
+        dom.launchEyebrow.textContent = "Custom Bare-Metal x86_64 Operating System";
+        dom.launchTitle.textContent = entry.name;
+        dom.launchArch.textContent = entry.arch;
+        dom.launchSummary.textContent = entry.summary;
+
+        const cpuLabel = state.cpuMode === "safe" ? "Interpreter" : (state.cpuMode === "eco" ? "v86_64 ECO" : "v86_64 JIT");
+        dom.specCpu.textContent = cpuLabel;
+        dom.specRam.textContent = `${state.memoryMB} MB${state.memoryMB > MEM64_THRESHOLD_MB ? " (mem64)" : ""}`;
+        dom.specSsd.textContent = `${state.vgaMB}M GPU · ${state.diskGB > 0 ? `${state.diskGB}G SSD` : "RAM"}`;
+        dom.specLogin.textContent = "apex# shell";
+    } else if (useNovnc) {
         const isCs = state.cloudProvider === "codespace";
         dom.launchEyebrow.textContent = `${quota.name} · ${quota.hoursBadge} · Shared Supabase Save Vault`;
         dom.launchTitle.textContent = isCs
@@ -830,9 +1007,7 @@ function syncUiFromState() {
         dom.specSsd.textContent = isCs ? "32 GB SSD · noVNC" : "69 GB NVMe · noVNC";
         dom.specLogin.textContent = "demo / demo";
     } else {
-        dom.launchEyebrow.textContent = isCustomOs
-            ? "Custom Bare-Metal x86_64 Operating System"
-            : "Systemd-free Debian Live Environment";
+        dom.launchEyebrow.textContent = "Systemd-free Debian Live Environment";
         dom.launchTitle.textContent = entry.name;
         dom.launchArch.textContent = entry.arch;
         dom.launchSummary.textContent = entry.summary;
@@ -841,19 +1016,29 @@ function syncUiFromState() {
         dom.specCpu.textContent = cpuLabel;
         dom.specRam.textContent = `${state.memoryMB} MB${state.memoryMB > MEM64_THRESHOLD_MB ? " (mem64)" : ""}`;
         dom.specSsd.textContent = `${state.vgaMB}M GPU · ${state.diskGB > 0 ? `${state.diskGB}G SSD` : "RAM"}`;
-        dom.specLogin.textContent = isCustomOs ? "apex# shell" : "demo / demo";
+        dom.specLogin.textContent = "demo / demo";
     }
 
+    if (dom.bootProfileBar) {
+        dom.bootProfileBar.hidden = isFusionOs;
+    }
     dom.bootProfileHeading.textContent = isCustomOs ? "Hardware Power Mode" : "Boot profile & Hardware Power";
-    dom.bootProfilePills.hidden = isCustomOs;
+    dom.bootProfilePills.hidden = isCustomOs || isFusionOs;
     dom.btnHeroBalanced.dataset.active = String(state.memoryMB === 3072 && state.vgaMB >= 128);
     dom.btnHeroOverdrive.dataset.active = String(state.memoryMB >= 8192 && state.vgaMB === 256);
 
-    const modeBadge = isCustomOs
-        ? "64-Bit Long Mode bzImage"
-        : (state.bootMode === "direct" && state.bootOrder !== "disk-first" ? "Direct Kernel Turbo" : "BIOS Boot");
+    const modeBadge = isFusionOs
+        ? "Win 11 + macOS + Linux Hybrid"
+        : (isCustomOs
+            ? "64-Bit Long Mode bzImage"
+            : (state.bootMode === "direct" && state.bootOrder !== "disk-first" ? "Direct Kernel Turbo" : "BIOS Boot"));
 
-    if (useNovnc) {
+    if (isFusionOs) {
+        dom.sourceIndicator.textContent = useNovnc
+            ? `${modeBadge} · Cloud Linux Shell (${novncEp.hostLabel || novncEp.host})`
+            : `${modeBadge} · Instant Local + Supabase Vault`;
+        dom.btnClearLocalSource.hidden = true;
+    } else if (useNovnc && !isCustomOs) {
         dom.sourceIndicator.textContent = `noVNC WebSocket · ${novncEp.wsUrl}`;
         dom.btnClearLocalSource.hidden = true;
     } else if (state.sourceMode === "file" && state.localFile) {
@@ -946,7 +1131,34 @@ function syncSavedVmButtons() {
     const editionSnap = state.editionSnapshot;
     const anySnap = state.latestSnapshot;
 
-    if (isNovncConfigured()) {
+    if (entry.kind === "fusion-os") {
+        if (dom.btnHeroX11Boot) {
+            dom.btnHeroX11Boot.hidden = !isNovncConfigured();
+        }
+        dom.btnHeroColdBoot.hidden = true;
+        dom.btnHeroResume.hidden = true;
+        dom.btnBoot.textContent = "Boot FusionOS";
+        dom.btnBoot.title = "Launch FusionOS (Windows 11 + macOS + Linux Hybrid Workstation)";
+        dom.btnHeroBoot.textContent = "Boot FusionOS (Win + Mac + Linux)";
+        if (state.novncCloudMeta) {
+            const stamp = new Date(state.novncCloudMeta.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            dom.savedVmBanner.hidden = false;
+            dom.savedVmText.textContent = `Supabase Vault synced (${stamp}) — FusionOS & Linux files auto-restore`;
+            dom.metricSave.textContent = `Cloud ${stamp}`;
+        } else {
+            dom.savedVmBanner.hidden = true;
+            if (!state.lastSavedAt) {
+                dom.metricSave.textContent = "Supabase Vault Ready";
+            }
+        }
+        return;
+    }
+
+    if (dom.btnHeroX11Boot) {
+        dom.btnHeroX11Boot.hidden = !(entry.kind === "custom-os" && isNovncConfigured());
+    }
+
+    if (isNovncConfigured() && entry.kind !== "custom-os") {
         if (state.novncCloudMeta) {
             const stamp = new Date(state.novncCloudMeta.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
             dom.savedVmBanner.hidden = false;
@@ -974,7 +1186,7 @@ function syncSavedVmButtons() {
     }
 
     dom.btnHeroColdBoot.textContent = "Clean Boot";
-    if (hasAutoStartableSavedVm()) {
+    if (Boolean(editionSnap && state.sourceMode === "stream")) {
         const stamp = new Date(editionSnap.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const ratio = editionSnap.rawSizeBytes && editionSnap.encoding === "gzip"
             ? `${fmtBytes(editionSnap.sizeBytes)} gzip`
@@ -1211,11 +1423,16 @@ const notifyStreamError = throttle((err) => {
  */
 async function startOrResumeMachine() {
     if (isAnyVmActive()) return;
-    if (isNovncConfigured()) {
+    const entry = getEntry(state.editionId) || getDefaultEntry();
+    if (entry.kind === "fusion-os") {
+        await bootFusionMachine({ autoRestore: true });
+        return;
+    }
+    if (isNovncConfigured() && entry.kind !== "custom-os") {
         await bootNoVncMachine({ autoRestore: true });
         return;
     }
-    if (hasAutoStartableSavedVm()) {
+    if (Boolean(state.editionSnapshot && state.sourceMode === "stream")) {
         try {
             await restoreSnapshotRecord(state.editionSnapshot.id);
             return;
@@ -1226,6 +1443,66 @@ async function startOrResumeMachine() {
     await bootMachine();
 }
 
+async function bootFusionMachine({ autoRestore = true } = {}) {
+    if (isAnyVmActive()) return;
+    cancelIdleWarmup();
+    hideAlert();
+    setDrawerOpen(false);
+    state.bootStartedAt = performance.now();
+
+    if (dom.screenContainer) dom.screenContainer.hidden = true;
+    if (dom.novncContainer) dom.novncContainer.hidden = true;
+    if (dom.fusionContainer) dom.fusionContainer.hidden = false;
+
+    const cloudHttpEndpoint = getActiveCloudHttpEndpoint();
+
+    try {
+        await fusionEngine.start({
+            cloudEndpoint: cloudHttpEndpoint,
+            ownerToken: state.ownerToken,
+            saveKey: state.novncSaveKey,
+            autoRestore,
+        });
+        hideLoading();
+        syncTransportState();
+        const elapsedMs = Math.max(12, Math.round(performance.now() - state.bootStartedAt));
+        dom.metricCpu.textContent = cloudHttpEndpoint ? "Hybrid UI + Cloud Linux" : "FusionOS Native";
+        dom.metricRam.textContent = cloudHttpEndpoint ? "RAM 16,384M Bridge" : "RAM Zero-Overhead";
+        dom.metricSsd.textContent = "Supabase Vault + VFS";
+        dom.metricStream.textContent = "FusionOS · Win + Mac + Linux";
+        dom.metricDisplay.textContent = `${window.innerWidth || 1366}×${window.innerHeight || 768} Hybrid`;
+        dom.capturePill.textContent = "FusionOS 1.0 Live · Windows Snap + macOS Dock + Linux Bash";
+        logEvent(`Booted FusionOS 1.0 (Win + Mac + Linux) in ${elapsedMs}ms`);
+    } catch (error) {
+        hideLoading();
+        if (dom.fusionContainer) dom.fusionContainer.hidden = true;
+        if (dom.screenContainer) dom.screenContainer.hidden = false;
+        showAlert(error?.message || String(error));
+        syncTransportState();
+    }
+}
+
+async function saveFusionCloudState() {
+    if (!fusionEngine.isActive || state.savingFusion) return null;
+    state.savingFusion = true;
+    syncTransportState();
+    try {
+        const res = await fusionEngine.saveToVault();
+        state.lastSavedAt = Date.now();
+        const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        dom.metricSave.textContent = `Cloud ${stamp}`;
+        showAlert(
+            "Saved FusionOS files, code projects, and desktop preferences to your private Supabase Vault!",
+            { tone: "info", autoHideMs: 4200 },
+        );
+        logEvent("Saved FusionOS workspace to Supabase Vault.");
+        return res;
+    } finally {
+        state.savingFusion = false;
+        syncTransportState();
+    }
+}
+
 async function bootNoVncMachine({ autoRestore = true } = {}) {
     if (isAnyVmActive()) return;
     cancelIdleWarmup();
@@ -1234,6 +1511,7 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
     state.bootStartedAt = performance.now();
 
     if (dom.screenContainer) dom.screenContainer.hidden = true;
+    if (dom.fusionContainer) dom.fusionContainer.hidden = true;
     if (dom.novncContainer) dom.novncContainer.hidden = false;
     syncTransportState();
 
@@ -1289,11 +1567,15 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
             res = await novncEngine.start({
                 endpointUrl: targetRawUrl,
                 saveKey: state.novncSaveKey,
+                ownerToken: state.ownerToken,
                 autoRestore,
                 scaleViewport: true,
                 onStatus: (msg) => showLoading(msg, ep.hostLabel || ep.host, 0.72),
             });
         } catch (primaryErr) {
+            if (primaryErr?.code === "OWNER_AUTH_REQUIRED" || /OWNER_AUTH_REQUIRED/i.test(primaryErr?.message || "")) {
+                throw primaryErr;
+            }
             // Smart Auto-Fallback: If GitHub Codespace is turned off/asleep, seamlessly boot on Render Cloud!
             if (state.cloudProvider === "codespace" && !usedRenderFallback) {
                 usedRenderFallback = true;
@@ -1308,6 +1590,7 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
                 res = await novncEngine.start({
                     endpointUrl: fallbackRenderUrl,
                     saveKey: state.novncSaveKey,
+                    ownerToken: state.ownerToken,
                     autoRestore,
                     scaleViewport: true,
                     onStatus: (msg) => showLoading(msg, renderEp.host, 0.78),
@@ -1339,7 +1622,14 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
         hideLoading();
         if (dom.novncContainer) dom.novncContainer.hidden = true;
         if (dom.screenContainer) dom.screenContainer.hidden = false;
-        showAlert(error?.message || String(error));
+        if (error?.code === "OWNER_AUTH_REQUIRED" || /OWNER_AUTH_REQUIRED/i.test(error?.message || "")) {
+            showOwnerLockScreen({
+                initialized: true,
+                message: "Owner authentication required — please enter your owner password.",
+            });
+        } else {
+            showAlert(error?.message || String(error));
+        }
         logEvent(`noVNC connection error: ${error?.message || error}`);
         syncTransportState();
     }
@@ -1636,6 +1926,23 @@ async function powerOffMachine() {
     stopPeriodicAutoSave();
     flushSerialBufferNow();
     input.release();
+    if (dom.guestToolsMenu) dom.guestToolsMenu.open = false;
+
+    if (fusionEngine.isActive) {
+        await fusionEngine.stop();
+        if (dom.fusionContainer) dom.fusionContainer.hidden = true;
+        if (dom.screenContainer) dom.screenContainer.hidden = false;
+        hideLoading();
+        dom.metricCpu.textContent = "CPU —";
+        dom.metricStream.textContent = "Stream idle";
+        dom.metricDisplay.textContent = "80×25 text";
+        dom.metricUptime.textContent = "0s";
+        dom.capturePill.textContent = "Click screen to capture · Ctrl+Alt+G release";
+        syncUiFromState();
+        syncTransportState();
+        logEvent("Closed FusionOS session.");
+        return;
+    }
 
     if (novncEngine.isActive) {
         await novncEngine.stop();
@@ -1676,11 +1983,45 @@ async function powerOffMachine() {
 }
 
 function syncTransportState() {
+    if (fusionEngine.isActive) {
+        const running = fusionEngine.state === "running";
+        if (dom.viewport) dom.viewport.dataset.vmActive = String(running);
+        dom.vmStateBadge.dataset.state = fusionEngine.state;
+        dom.vmStateLabel.textContent = running ? "FusionOS Live" : "Booting…";
+
+        dom.idleCard.hidden = running;
+        dom.screenContainer.dataset.active = "false";
+        dom.editionSelect.disabled = running;
+
+        dom.btnBoot.hidden = running;
+        dom.btnStop.hidden = !running;
+
+        dom.btnQuickSave.disabled = !running || state.savingFusion;
+        dom.btnQuickSave.textContent = state.savingFusion ? "Saving…" : "Save VM";
+        dom.btnQuickSave.title = "Save FusionOS files, code projects, and desktop theme to Supabase Vault";
+
+        dom.btnPause.disabled = true;
+        dom.btnPause.textContent = "Pause";
+        dom.btnRestart.disabled = !running;
+
+        dom.btnSendEnter.disabled = true;
+        dom.btnCad.disabled = true;
+        dom.btnLockMouse.disabled = true;
+        dom.btnScreenshot.disabled = true;
+        dom.btnSaveSnapshot.disabled = !running || state.savingFusion;
+        dom.btnExportSnapshot.disabled = true;
+        dom.btnPull9p.disabled = true;
+        dom.btnSendSerial.disabled = true;
+        dom.btnSendTextClipboard.disabled = true;
+        return;
+    }
+
     if (novncEngine.isActive) {
         const ns = novncEngine.state;
         const running = ns === "running";
         const starting = ns === "starting";
         const active = running || starting;
+        if (dom.viewport) dom.viewport.dataset.vmActive = String(active);
 
         dom.vmStateBadge.dataset.state = ns;
         dom.vmStateLabel.textContent = running ? "noVNC Live" : (starting ? "Connecting…" : "Ready");
@@ -1720,6 +2061,7 @@ function syncTransportState() {
     const starting = s === "starting";
     const active = running || paused || starting;
     const snapAllowed = (running || paused) && state.memoryMB <= SNAPSHOT_MAX_RAM_MB;
+    if (dom.viewport) dom.viewport.dataset.vmActive = String(active);
 
     dom.vmStateBadge.dataset.state = s;
     dom.vmStateLabel.textContent =
@@ -1891,6 +2233,40 @@ novncEngine.addEventListener("clipboard", (e) => {
 novncEngine.addEventListener("error", (e) => {
     hideLoading();
     showAlert(e.detail?.message || "noVNC connection failed.");
+});
+
+fusionEngine.addEventListener("state", () => {
+    syncTransportState();
+});
+
+fusionEngine.addEventListener("first-output", (e) => {
+    hideLoading();
+    const bootMs = e.detail?.bootMs;
+    if (bootMs !== undefined) logEvent(`FusionOS live desktop ready in ${bootMs}ms`);
+});
+
+fusionEngine.addEventListener("metrics", (e) => {
+    const { uptime, host } = e.detail || {};
+    if (uptime !== undefined) dom.metricUptime.textContent = fmtDuration(uptime);
+    if (host) {
+        const loadPart = Array.isArray(host.loadavg) ? ` · load ${Number(host.loadavg[0] || 0).toFixed(2)}` : "";
+        if (host.cpus) dom.metricCpu.textContent = `${host.cpus}× Native x86_64${loadPart}`;
+        if (host.ramTotalMB) {
+            if (host.ramTotalMB >= 32768) {
+                const freeGB = Math.max(0, Math.round((host.ramTotalMB - (host.ramUsedMB || 0)) / 1024));
+                const totalGB = Math.round(host.ramTotalMB / 1024);
+                dom.metricRam.textContent = `RAM ${freeGB}G free / ${totalGB}G`;
+            } else {
+                dom.metricRam.textContent = `RAM ${host.ramUsedMB || 0}M / ${host.ramTotalMB}M`;
+            }
+        }
+        if (host.diskTotalGB) {
+            const freeDiskGB = Math.max(0, Math.round(host.diskTotalGB - (host.diskUsedGB || 0)));
+            dom.metricSsd.textContent = host.diskTotalGB >= 500
+                ? `NVMe ${freeDiskGB}G free`
+                : `SSD ${host.diskUsedGB || 0}G / ${host.diskTotalGB}G`;
+        }
+    }
 });
 
 /* ---------- Snapshots ---------- */
@@ -2095,6 +2471,110 @@ function bindEvents() {
         if (pill && !isAnyVmActive()) selectBootProfile(pill.dataset.bootProfile);
     });
 
+    // Owner-Only Password Gate (Supabase PBKDF2 + HMAC)
+    dom.ownerLockForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const password = dom.ownerPasswordInput?.value || "";
+        if (!password) return;
+        const isSetup = !state.ownerInitialized;
+        if (isSetup) {
+            const confirm = dom.ownerConfirmInput?.value || "";
+            if (password !== confirm) {
+                if (dom.ownerLockError) {
+                    dom.ownerLockError.hidden = false;
+                    dom.ownerLockError.textContent = "Passwords do not match — try again.";
+                }
+                return;
+            }
+            if (password.length < 4) {
+                if (dom.ownerLockError) {
+                    dom.ownerLockError.hidden = false;
+                    dom.ownerLockError.textContent = "Owner password must be at least 4 characters.";
+                }
+                return;
+            }
+        }
+        if (dom.btnOwnerSubmit) dom.btnOwnerSubmit.disabled = true;
+        if (dom.ownerLockError) dom.ownerLockError.hidden = true;
+        try {
+            if (isSetup) {
+                await setupOwnerPassword(password);
+                logEvent("Owner password created — website locked to you only.");
+            } else {
+                await loginOwnerPassword(password);
+                logEvent("Owner unlocked the private workstation.");
+            }
+            unlockOwnerWorkstation(getStoredOwnerToken());
+            showAlert(
+                isSetup
+                    ? "Owner password set! Only you can unlock this website and its Cloud VMs."
+                    : "Welcome back, owner — workstation unlocked.",
+                { tone: "info", autoHideMs: 3600 },
+            );
+            if (!isAnyVmActive() && state.autoResumeVisit && (isNovncConfigured() || hasAutoStartableSavedVm())) {
+                startOrResumeMachine().catch(() => {});
+            }
+        } catch (err) {
+            if (dom.ownerLockError) {
+                dom.ownerLockError.hidden = false;
+                dom.ownerLockError.textContent = err?.message || String(err);
+            }
+        } finally {
+            if (dom.btnOwnerSubmit) dom.btnOwnerSubmit.disabled = false;
+            if (dom.ownerPasswordInput) dom.ownerPasswordInput.value = "";
+            if (dom.ownerConfirmInput) dom.ownerConfirmInput.value = "";
+        }
+    });
+
+    dom.btnLockSite?.addEventListener("click", () => lockOwnerWorkstation().catch(() => {}));
+    dom.btnDrawerLock?.addEventListener("click", () => lockOwnerWorkstation().catch(() => {}));
+
+    dom.btnChangeOwnerPassword?.addEventListener("click", async () => {
+        const current = dom.ownerOldPassword?.value || "";
+        const next = dom.ownerNewPassword?.value || "";
+        if (!current || !next) {
+            showAlert("Enter both your current and new owner password.");
+            return;
+        }
+        if (next.length < 4) {
+            showAlert("New owner password must be at least 4 characters.");
+            return;
+        }
+        try {
+            await changeOwnerPassword(current, next);
+            if (dom.ownerOldPassword) dom.ownerOldPassword.value = "";
+            if (dom.ownerNewPassword) dom.ownerNewPassword.value = "";
+            setDrawerOpen(false);
+            showAlert("Owner password updated — your workstation stays private to you.", {
+                tone: "info",
+                autoHideMs: 4000,
+            });
+            logEvent("Owner password changed.");
+        } catch (err) {
+            showAlert(err?.message || String(err));
+        }
+    });
+
+    dom.btnHeroX11Boot?.addEventListener("click", () => {
+        if (isAnyVmActive()) return;
+        bootNoVncMachine({ autoRestore: true });
+    });
+
+    // Close the Tools popover after any shortcut click (clean, no overlap leftovers)
+    dom.guestToolsMenu?.addEventListener("click", (e) => {
+        if (e.target.closest("button") && dom.guestToolsMenu.open) {
+            dom.guestToolsMenu.open = false;
+        }
+    });
+    document.addEventListener("click", (e) => {
+        if (
+            dom.guestToolsMenu?.open
+            && !dom.guestToolsMenu.contains(e.target)
+        ) {
+            dom.guestToolsMenu.open = false;
+        }
+    });
+
     // Primary Start buttons: automatically load saved VM if one exists for the selected edition!
     dom.btnBoot.addEventListener("click", () => startOrResumeMachine());
     dom.btnHeroBoot.addEventListener("click", () => startOrResumeMachine());
@@ -2112,6 +2592,10 @@ function bindEvents() {
     });
 
     dom.btnQuickSave.addEventListener("click", () => {
+        if (fusionEngine.isActive) {
+            saveFusionCloudState().catch((err) => showAlert(err.message));
+            return;
+        }
         if (novncEngine.isActive) {
             saveNoVncCloudState().catch((err) => showAlert(err.message));
             return;
@@ -2133,6 +2617,15 @@ function bindEvents() {
     });
 
     dom.btnRestart.addEventListener("click", () => {
+        if (fusionEngine.isActive) {
+            (async () => {
+                await saveFusionCloudState().catch(() => {});
+                await fusionEngine.stop();
+                await bootFusionMachine({ autoRestore: true });
+                showAlert("FusionOS desktop restarted.", { tone: "info", autoHideMs: 2600 });
+            })().catch((err) => showAlert(err.message));
+            return;
+        }
         if (novncEngine.isActive) {
             novncEngine.restartDesktop()
                 .then(() => showAlert("Restarted 16 GB Linux desktop session.", { tone: "info", autoHideMs: 2800 }))
@@ -2528,6 +3021,11 @@ function bindEvents() {
     dom.btnSaveSnapshot.addEventListener("click", async () => {
         try {
             const customLabel = dom.snapshotNameInput.value.trim();
+            if (fusionEngine.isActive) {
+                await saveFusionCloudState();
+                dom.snapshotNameInput.value = "";
+                return;
+            }
             if (novncEngine.isActive) {
                 await saveNoVncCloudState({ label: customLabel });
                 dom.snapshotNameInput.value = "";
@@ -2620,7 +3118,7 @@ function bindEvents() {
 
 /* ---------- Bootstrapping & URL Query Overrides ---------- */
 
-async function bootstrapApp() {
+async function bootstrapApp({ allowAutoStart = true } = {}) {
     const params = new URLSearchParams(window.location.search);
     const novncParam = params.get("novnc") || params.get("space");
     if (novncParam) {
@@ -2658,13 +3156,15 @@ async function bootstrapApp() {
         refreshNoVncVaultMeta().catch(() => {}),
     ]);
 
-    const wantAutoStart = params.get("autostart") === "1"
-        || params.get("autoresume") === "1"
-        || (state.autoResumeVisit && (isNovncConfigured() || hasAutoStartableSavedVm()));
+    const wantAutoStart = allowAutoStart
+        && !state.ownerLocked
+        && (params.get("autostart") === "1"
+            || params.get("autoresume") === "1"
+            || (state.autoResumeVisit && (isNovncConfigured() || hasAutoStartableSavedVm())));
 
     if (wantAutoStart) {
         startOrResumeMachine();
-    } else if (!isNovncConfigured()) {
+    } else if (!isNovncConfigured() && !state.ownerLocked) {
         scheduleIdleBootWarmup();
     }
 }
@@ -2673,4 +3173,6 @@ initControls();
 bindEvents();
 syncUiFromState();
 syncTransportState();
-bootstrapApp().catch(() => {});
+initOwnerAuthGate()
+    .catch(() => false)
+    .then((unlocked) => bootstrapApp({ allowAutoStart: Boolean(unlocked) }).catch(() => {}));

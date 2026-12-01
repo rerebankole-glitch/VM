@@ -4,31 +4,53 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="Browser-native antiX Linux &amp; custom ApexOS 64 virtual machine powered by v86_64 WebAssembly JIT, 1-click VM auto-save/resume, up to 16 GB Memory64 RAM, 256 MB SVGA VRAM, VirtIO-9P, and 64 GB sparse SSD.">
-    <title>antiX WebVM · v86_64 Overdrive &amp; ApexOS 64</title>
+    <meta name="description" content="Private Owner-Locked Cloud Workstation featuring FusionOS (Windows + macOS + Linux Hybrid OS), Render 750h/mo &amp; GitHub Codespaces 16 GB noVNC Linux, and v86_64 WebAssembly.">
+    <title>FusionVM · Private Cloud Workstation (FusionOS · Linux · WASM)</title>
     <link rel="preconnect" href="https://bmgmuykcjhppxauzxefs.supabase.co" crossorigin>
     <link rel="preload" href="assets/v86/v86.wasm" as="fetch" crossorigin>
     <link rel="preload" href="assets/v86/seabios.bin" as="fetch" crossorigin>
     <link rel="preload" href="assets/v86/vgabios.bin" as="fetch" crossorigin>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111114' stroke='%2327272a'/%3E%3Cpath d='M9 23L23 9M9 9l14 14' stroke='%23e4e4e7' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%2310b981'/%3E%3C/svg%3E">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2338bdf8'/%3E%3Cstop offset='50%25' stop-color='%23a855f7'/%3E%3Cstop offset='100%25' stop-color='%2310b981'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%23090d16' stroke='url(%23g)' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='url(%23g)'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="app/styles.css">
 </head>
 <body>
+    <!-- Full-Viewport Private Owner Password Gate (Supabase PBKDF2 + HMAC) -->
+    <div class="owner-lock-screen" id="owner-lock-screen" hidden>
+        <div class="owner-lock-card">
+            <div class="owner-shield-badge" id="owner-lock-badge">🔒 Private Owner Workstation</div>
+            <h1 class="owner-lock-title" id="owner-lock-title">Unlock Your Workstation</h1>
+            <p class="owner-lock-sub" id="owner-lock-sub">Protected by Supabase PBKDF2-SHA256 &amp; server-verified HMAC tokens — only you can access this website or wake your Cloud VMs.</p>
+
+            <form class="owner-lock-form" id="owner-lock-form">
+                <div class="field">
+                    <label for="owner-password-input" id="owner-password-label">Owner Password</label>
+                    <input id="owner-password-input" type="password" placeholder="Enter your private password…" autocomplete="current-password" required minlength="4">
+                </div>
+
+                <div class="field" id="owner-confirm-group" hidden>
+                    <label for="owner-confirm-input">Confirm New Owner Password</label>
+                    <input id="owner-confirm-input" type="password" placeholder="Re-enter password to lock to you…" autocomplete="new-password">
+                </div>
+
+                <p class="owner-lock-error" id="owner-lock-error" hidden></p>
+
+                <button type="submit" class="btn btn-primary btn-lg owner-submit-btn" id="btn-owner-submit">Unlock Workstation</button>
+            </form>
+        </div>
+    </div>
+
     <div class="shell" id="app-shell">
-        <!-- Minimal 44px Top Chrome -->
+        <!-- Sleek 52px Glassmorphic Top Header (Zero Overflow) -->
         <header class="topbar">
             <div class="topbar-left">
-                <div class="brand" title="antiX Linux &amp; ApexOS 64 WebVM (v86_64)">
-                    <svg class="brand-mark" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M5 19L19 5M5 5l14 14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-                        <circle cx="12" cy="12" r="2.4" fill="var(--ok)"/>
-                    </svg>
-                    <span class="brand-name">antiX</span>
-                    <span class="brand-tag">WebVM</span>
+                <div class="brand" title="FusionVM Private Workstation">
+                    <span class="brand-orb" aria-hidden="true">❖</span>
+                    <span class="brand-name">FusionVM</span>
+                    <span class="brand-tag">Private OS</span>
                 </div>
 
                 <label class="sr-only" for="edition-select">Operating System</label>
-                <select id="edition-select" class="topbar-select" title="Select antiX Linux edition or custom ApexOS 64"></select>
+                <select id="edition-select" class="topbar-select" title="Choose FusionOS, Cloud Linux, antiX, or ApexOS 64"></select>
 
                 <span class="vm-badge" id="vm-state-badge" data-state="stopped">
                     <span class="vm-dot" aria-hidden="true"></span>
@@ -37,32 +59,37 @@
             </div>
 
             <div class="topbar-right">
-                <div class="btn-cluster" role="group" aria-label="Machine controls">
+                <div class="btn-cluster" role="group" aria-label="Primary machine controls">
                     <button type="button" class="btn btn-primary" id="btn-boot">Boot</button>
-                    <button type="button" class="btn btn-save" id="btn-quick-save" disabled title="Save live VM state to browser so clicking Start resumes right here">Save VM</button>
-                    <button type="button" class="btn" id="btn-pause" disabled>Pause</button>
-                    <button type="button" class="btn" id="btn-restart" disabled title="Warm reset">Reset</button>
+                    <button type="button" class="btn btn-save" id="btn-quick-save" disabled title="Save workspace &amp; files permanently to your Supabase Vault">Save VM</button>
                     <button type="button" class="btn btn-danger" id="btn-stop" hidden>Power Off</button>
                 </div>
 
-                <div class="btn-cluster guest-cluster" role="group" aria-label="Guest shortcuts">
-                    <button type="button" class="btn btn-ghost" id="btn-send-enter" disabled title="Send Enter key to guest">Enter</button>
-                    <button type="button" class="btn btn-ghost" id="btn-cad" disabled title="Send Ctrl+Alt+Del">Ctrl+Alt+Del</button>
-                    <button type="button" class="btn btn-ghost" id="btn-lock-mouse" disabled title="Lock pointer inside guest">Pointer</button>
-                    <button type="button" class="btn btn-ghost" id="btn-scale-toggle" title="Toggle display filter between Smooth and Crisp Pixel-Perfect">Smooth</button>
-                    <button type="button" class="btn btn-ghost" id="btn-audio-toggle" title="Mute or unmute SoundBlaster 16 / guest speaker audio">Audio</button>
-                    <button type="button" class="btn btn-ghost" id="btn-screenshot" disabled title="Save PNG screenshot of guest framebuffer">Shot</button>
-                    <button type="button" class="btn btn-ghost" id="btn-fullscreen" title="Fullscreen display (Ctrl+Alt+F)">Fullscreen</button>
-                </div>
+                <!-- Clean Popover Menu for Secondary Guest Controls (Prevents Topbar Crowding!) -->
+                <details class="tools-dropdown" id="guest-tools-menu">
+                    <summary class="btn btn-ghost">Tools ▾</summary>
+                    <div class="tools-popover" role="group" aria-label="Guest shortcuts">
+                        <button type="button" class="btn btn-xs" id="btn-pause" disabled>Pause</button>
+                        <button type="button" class="btn btn-xs" id="btn-restart" disabled title="Warm reset">Reset</button>
+                        <button type="button" class="btn btn-xs" id="btn-send-enter" disabled title="Send Enter key">Enter</button>
+                        <button type="button" class="btn btn-xs" id="btn-cad" disabled title="Send Ctrl+Alt+Del">Ctrl+Alt+Del</button>
+                        <button type="button" class="btn btn-xs" id="btn-lock-mouse" disabled title="Grab mouse pointer">Pointer</button>
+                        <button type="button" class="btn btn-xs" id="btn-scale-toggle" title="Toggle Smooth vs Pixel scaling">Smooth</button>
+                        <button type="button" class="btn btn-xs" id="btn-audio-toggle" title="Toggle guest audio">Audio</button>
+                        <button type="button" class="btn btn-xs" id="btn-screenshot" disabled title="Save PNG screenshot">Screenshot</button>
+                        <button type="button" class="btn btn-xs" id="btn-os-guide" title="OS Compatibility Matrix">OS Guide</button>
+                    </div>
+                </details>
 
-                <button type="button" class="btn btn-ghost" id="btn-os-guide" title="Supported Operating Systems &amp; v86_64 Hardware Limits">OS Guide</button>
+                <button type="button" class="btn btn-ghost" id="btn-fullscreen" title="Fullscreen display (Ctrl+Alt+F)">Fullscreen</button>
+                <button type="button" class="btn btn-ghost" id="btn-lock-site" title="Lock private website immediately">🔒 Lock</button>
 
-                <button type="button" class="btn btn-icon" id="btn-settings" aria-expanded="false" aria-controls="settings-drawer" title="Machine settings, hardware overdrive, shared 9P folder &amp; snapshots">
+                <button type="button" class="btn btn-icon" id="btn-settings" aria-expanded="false" aria-controls="settings-drawer" title="Workstation settings, password &amp; hardware">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/>
                         <circle cx="9" cy="6" r="2" fill="var(--bg-elevated)"/><circle cx="15" cy="12" r="2" fill="var(--bg-elevated)"/><circle cx="10" cy="18" r="2" fill="var(--bg-elevated)"/>
                     </svg>
-                    <span>Configure</span>
+                    <span>Settings</span>
                 </button>
             </div>
         </header>
@@ -75,126 +102,133 @@
                 <button type="button" class="btn btn-ghost btn-xs" id="btn-dismiss-alert" aria-label="Dismiss message">Dismiss</button>
             </div>
 
-            <!-- Idle Minimalist Launch Card -->
+            <!-- Spacious 2-Column Bento Workstation Launch Card (Zero Overlap!) -->
             <section class="launch-card" id="idle-card" aria-label="Launch virtual machine">
-                <div class="launch-header">
-                    <div>
-                        <p class="eyebrow" id="launch-eyebrow">Systemd-free Debian Live Environment</p>
-                        <h1 class="launch-title" id="launch-title">antiX 23.2 Desktop</h1>
-                    </div>
-                    <span class="arch-pill" id="launch-arch">i386</span>
-                </div>
-
-                <p class="launch-summary" id="launch-summary"></p>
-
-                <!-- Unified Cloud VM Switcher: Render (750 hrs/mo) + GitHub Codespace (16 GB · 120 core-hrs/mo) + Local WASM -->
-                <div class="novnc-panel" id="novnc-cloud-panel">
-                    <div class="novnc-panel-head">
-                        <span class="novnc-panel-title">⚡ Unified Cloud VM · Shared Supabase Save Vault</span>
-                        <span class="turbo-badge" id="novnc-status-pill">Active · Render (750 hrs/mo)</span>
-                    </div>
-
-                    <div class="cloud-provider-grid" id="cloud-provider-grid" role="radiogroup" aria-label="VM execution backend">
-                        <button type="button" class="cloud-provider-card" id="btn-provider-render" data-provider="render" role="radio" aria-checked="true">
-                            <div class="cloud-card-top">
-                                <span class="cloud-card-name">Render Cloud</span>
-                                <span class="cloud-hours-pill" data-tone="emerald">750 hrs/mo</span>
+                <div class="bento-grid">
+                    <!-- Left Column: Operating System Selection & Specs -->
+                    <div class="bento-col bento-os-col">
+                        <div class="launch-header">
+                            <div class="launch-title-wrap">
+                                <p class="eyebrow" id="launch-eyebrow">Windows 11 + macOS + Linux Hybrid OS</p>
+                                <h1 class="launch-title" id="launch-title">FusionOS 1.0</h1>
                             </div>
-                            <div class="cloud-card-meta">Auto-Wakes on Boot · Codespace NOT needed</div>
-                        </button>
-
-                        <button type="button" class="cloud-provider-card" id="btn-provider-codespace" data-provider="codespace" role="radio" aria-checked="false">
-                            <div class="cloud-card-top">
-                                <span class="cloud-card-name">GitHub Codespace</span>
-                                <span class="cloud-hours-pill" data-tone="sky">120 core-hrs/mo</span>
-                            </div>
-                            <div class="cloud-card-meta" id="codespace-substatus">16 GB RAM (30h) · Auto-falls back to Render if off</div>
-                        </button>
-
-                        <button type="button" class="cloud-provider-card cloud-provider-compact" id="btn-provider-wasm" data-provider="wasm" role="radio" aria-checked="false">
-                            <div class="cloud-card-top">
-                                <span class="cloud-card-name">Browser WASM</span>
-                                <span class="cloud-hours-pill" data-tone="neutral">&infin; Free hrs</span>
-                            </div>
-                            <div class="cloud-card-meta">Offline v86_64 &amp; ApexOS 64</div>
-                        </button>
-                    </div>
-
-                    <details class="novnc-setup-details" id="novnc-setup-details">
-                        <summary>Codespace URL, Optional Auto-Wake Token &amp; Free Monthly Hours Breakdown</summary>
-                        <div class="novnc-config-box">
-                            <div class="novnc-url-row">
-                                <input id="novnc-url-input" type="text" value="https://antix-novnc-vm.onrender.com" placeholder="Optional: Paste Codespace port-7860 URL (https://...-7860.app.github.dev)" spellcheck="false" autocomplete="off">
-                                <button type="button" class="btn btn-save btn-sm" id="btn-novnc-connect">Save URL</button>
-                                <button type="button" class="btn btn-ghost btn-xs" id="btn-novnc-clear" title="Switch to offline browser WASM mode">WASM Mode</button>
-                            </div>
-                            <div class="novnc-url-row">
-                                <input id="gh-codespace-token-input" type="password" placeholder="Optional GitHub Token (codespace scope) — auto-turns ON sleeping Codespace via API" spellcheck="false" autocomplete="off">
-                                <a class="btn btn-sm" href="https://codespaces.new/rerebankole-glitch/VM?tree=arena/bb3fc111-vm" target="_blank" rel="noopener noreferrer">New 16G Codespace ↗</a>
-                            </div>
-                            <ul class="novnc-steps">
-                                <li><strong>Render Free Docker (<code>750 hrs/mo</code>):</strong> 31+ full days/month renewing forever. Sleeps after 15m idle &amp; wakes itself automatically when you click <strong>Boot</strong> — <em>you never need GitHub Codespaces turned on!</em></li>
-                                <li><strong>GitHub Codespaces (<code>120 core-hrs/mo</code>):</strong> <strong>30 hrs/mo</strong> at 4-core / 16 GB RAM (or <strong>60 hrs/mo</strong> at 2-core / 8 GB RAM) + 15 GB storage renewing monthly. If your Codespace is asleep, clicking <strong>Boot</strong> either auto-wakes it (with optional token) or <strong>seamlessly boots on Render</strong> so it never fails!</li>
-                            </ul>
+                            <span class="arch-pill" id="launch-arch">x86_64</span>
                         </div>
-                    </details>
-                </div>
 
-                <div class="saved-vm-banner" id="saved-vm-banner" hidden>
-                    <div class="saved-vm-info">
-                        <span class="saved-vm-dot" aria-hidden="true"></span>
-                        <span id="saved-vm-text">Saved VM state ready — click Start to resume instantly</span>
-                    </div>
-                    <label class="saved-vm-auto" title="Automatically resume your saved VM immediately when opening this website">
-                        <input type="checkbox" id="chk-hero-autoresume">
-                        <span>Auto-start on visit</span>
-                    </label>
-                </div>
+                        <p class="launch-summary" id="launch-summary"></p>
 
-                <div class="edition-tabs" id="edition-tabs" role="tablist" aria-label="Operating system editions"></div>
+                        <div class="saved-vm-banner" id="saved-vm-banner" hidden>
+                            <div class="saved-vm-info">
+                                <span class="saved-vm-dot" aria-hidden="true"></span>
+                                <span id="saved-vm-text">Saved VM state ready — click Boot to resume</span>
+                            </div>
+                            <label class="saved-vm-auto" title="Automatically resume your saved VM when opening this website">
+                                <input type="checkbox" id="chk-hero-autoresume">
+                                <span>Auto-start</span>
+                            </label>
+                        </div>
 
-                <dl class="spec-strip" id="spec-strip">
-                    <div><dt>CPU</dt><dd id="spec-cpu">v86_64 JIT</dd></div>
-                    <div><dt>Memory</dt><dd id="spec-ram">2048 MB</dd></div>
-                    <div><dt>GPU / SSD</dt><dd id="spec-ssd">64M · 8G SSD</dd></div>
-                    <div><dt>Login</dt><dd id="spec-login">demo / demo</dd></div>
-                </dl>
+                        <div class="section-caption">Select Operating System</div>
+                        <div class="edition-tabs" id="edition-tabs" role="tablist" aria-label="Operating system editions"></div>
 
-                <div class="boot-profile-bar" id="boot-profile-bar" aria-label="Boot profile">
-                    <div class="boot-bar-head">
-                        <span class="boot-profile-label" id="boot-profile-heading">Boot profile</span>
-                        <div class="hw-quick-pills">
-                            <button type="button" class="mini-pill" id="btn-hero-balanced" title="3 GB RAM + 128 MB SVGA VRAM + 16 GB SSD (Full Live Save/Resume enabled)">3 GB Snap</button>
-                            <button type="button" class="mini-pill" id="btn-hero-overdrive" title="Push v86_64 to 8 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD + VirtIO 9000 MTU">Overdrive Max</button>
+                        <dl class="spec-strip" id="spec-strip">
+                            <div><dt>CPU</dt><dd id="spec-cpu">8× AMD EPYC</dd></div>
+                            <div><dt>Memory</dt><dd id="spec-ram">750 hrs/mo</dd></div>
+                            <div><dt>Storage</dt><dd id="spec-ssd">Supabase Vault</dd></div>
+                            <div><dt>Access</dt><dd id="spec-login">Owner Locked</dd></div>
+                        </dl>
+
+                        <div class="boot-profile-bar" id="boot-profile-bar" aria-label="Boot profile" hidden>
+                            <div class="boot-bar-head">
+                                <span class="boot-profile-label" id="boot-profile-heading">WASM Hardware Power</span>
+                                <div class="hw-quick-pills">
+                                    <button type="button" class="mini-pill" id="btn-hero-balanced" title="3 GB RAM + 128 MB SVGA VRAM + 16 GB SSD">3 GB Snap</button>
+                                    <button type="button" class="mini-pill" id="btn-hero-overdrive" title="8 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD">Overdrive Max</button>
+                                </div>
+                            </div>
+                            <div class="boot-profile-pills" id="boot-profile-pills" role="radiogroup" aria-label="antiX boot profile"></div>
                         </div>
                     </div>
-                    <div class="boot-profile-pills" id="boot-profile-pills" role="radiogroup" aria-label="antiX boot profile"></div>
-                </div>
 
-                <div class="source-pill-row" id="active-source-row">
-                    <span class="source-indicator" id="source-indicator">Direct Kernel Turbo · HTTPS stream</span>
-                    <span class="turbo-badge" id="turbo-cache-badge" hidden>Edge CDN Turbo</span>
-                    <button type="button" class="link-btn" id="btn-clear-local-source" hidden>Reset to stream</button>
-                </div>
+                    <!-- Right Column: Unified Cloud Engine Switcher & Launch Actions -->
+                    <div class="bento-col bento-cloud-col">
+                        <div class="novnc-panel" id="novnc-cloud-panel">
+                            <div class="novnc-panel-head">
+                                <span class="novnc-panel-title">⚡ Cloud Execution Engine</span>
+                                <span class="turbo-badge" id="novnc-status-pill">Render · 750 hrs/mo</span>
+                            </div>
 
-                <div class="launch-actions">
-                    <button type="button" class="btn btn-primary btn-lg" id="btn-hero-boot">Boot antiX Linux</button>
-                    <button type="button" class="btn btn-lg" id="btn-hero-cold-boot" hidden title="Ignore saved VM state and perform a clean cold boot">Cold Boot</button>
-                    <button type="button" class="btn btn-lg" id="btn-hero-resume" hidden>Resume Snapshot</button>
-                    <label class="btn btn-lg file-btn" for="quick-iso-input">
-                        Load Local .iso
-                        <input id="quick-iso-input" type="file" accept=".iso,.img,.raw,.bin,application/octet-stream" hidden>
-                    </label>
-                </div>
+                            <div class="cloud-provider-grid" id="cloud-provider-grid" role="radiogroup" aria-label="VM execution backend">
+                                <button type="button" class="cloud-provider-card" id="btn-provider-render" data-provider="render" role="radio" aria-checked="true">
+                                    <div class="cloud-card-top">
+                                        <span class="cloud-card-name">Render Cloud</span>
+                                        <span class="cloud-hours-pill" data-tone="emerald">750 hrs / mo Free</span>
+                                    </div>
+                                    <div class="cloud-card-meta">Self-wakes automatically on Boot · GitHub Codespace NOT required</div>
+                                </button>
 
-                <p class="drop-hint">Drag &amp; drop any bootable <code>.iso</code> / <code>.img</code>, or try our custom bare-metal <code>ApexOS 64</code> tab above.</p>
+                                <button type="button" class="cloud-provider-card" id="btn-provider-codespace" data-provider="codespace" role="radio" aria-checked="false">
+                                    <div class="cloud-card-top">
+                                        <span class="cloud-card-name">GitHub Codespace (16 GB)</span>
+                                        <span class="cloud-hours-pill" data-tone="sky">120 core-hrs / mo</span>
+                                    </div>
+                                    <div class="cloud-card-meta" id="codespace-substatus">30h @ 16 GB (or 60h @ 8 GB) · Auto-falls back to Render when off</div>
+                                </button>
+
+                                <button type="button" class="cloud-provider-card" id="btn-provider-wasm" data-provider="wasm" role="radio" aria-checked="false">
+                                    <div class="cloud-card-top">
+                                        <span class="cloud-card-name">Browser WASM (Offline)</span>
+                                        <span class="cloud-hours-pill" data-tone="neutral">&infin; Unlimited hrs</span>
+                                    </div>
+                                    <div class="cloud-card-meta">Runs v86_64 &amp; ApexOS 64 locally in browser RAM · 0 cloud hours</div>
+                                </button>
+                            </div>
+
+                            <details class="novnc-setup-details" id="novnc-setup-details">
+                                <summary>Codespace Link &amp; Optional Auto-Wake API Token</summary>
+                                <div class="novnc-config-box">
+                                    <div class="novnc-url-row">
+                                        <input id="novnc-url-input" type="text" value="https://antix-novnc-vm.onrender.com" placeholder="Codespace port-7860 URL (https://...-7860.app.github.dev)" spellcheck="false" autocomplete="off">
+                                        <button type="button" class="btn btn-save btn-xs" id="btn-novnc-connect">Save</button>
+                                        <button type="button" class="btn btn-ghost btn-xs" id="btn-novnc-clear" title="Switch to offline WASM">WASM</button>
+                                    </div>
+                                    <div class="novnc-url-row">
+                                        <input id="gh-codespace-token-input" type="password" placeholder="Optional GitHub Token (auto-starts sleeping Codespace)" spellcheck="false" autocomplete="off">
+                                        <a class="btn btn-xs" href="https://codespaces.new/rerebankole-glitch/VM?tree=arena/bb3fc111-vm" target="_blank" rel="noopener noreferrer">New 16G ↗</a>
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+
+                        <div class="source-pill-row" id="active-source-row">
+                            <span class="source-indicator" id="source-indicator">FusionOS Hybrid Compositor + Live Cloud Linux</span>
+                            <span class="turbo-badge" id="turbo-cache-badge" hidden>Edge CDN Turbo</span>
+                            <button type="button" class="link-btn" id="btn-clear-local-source" hidden>Reset to stream</button>
+                        </div>
+
+                        <div class="launch-actions">
+                            <button type="button" class="btn btn-primary btn-xl" id="btn-hero-boot">Boot FusionOS (Win + Mac + Linux)</button>
+                            <div class="launch-secondary-row">
+                                <button type="button" class="btn btn-lg" id="btn-hero-x11-boot" title="Boot directly into the full 60 FPS X11 Linux Desktop (Firefox ESR + IceWM)">Boot Full X11 Linux</button>
+                                <button type="button" class="btn btn-lg" id="btn-hero-cold-boot" hidden title="Boot without restoring saved state">Clean Boot</button>
+                                <button type="button" class="btn btn-lg" id="btn-hero-resume" hidden>Resume Snapshot</button>
+                                <label class="btn btn-lg file-btn" for="quick-iso-input">
+                                    Mount .iso
+                                    <input id="quick-iso-input" type="file" accept=".iso,.img,.raw,.bin,application/octet-stream" hidden>
+                                </label>
+                            </div>
+                        </div>
+
+                        <p class="drop-hint">Private workstation · Saves permanently to Supabase only when you click <strong>Save VM</strong>.</p>
+                    </div>
+                </div>
             </section>
 
             <!-- Streaming / Boot Progress Pill -->
             <div class="boot-overlay" id="loading-overlay" hidden aria-live="polite">
                 <div class="boot-overlay-row">
                     <span class="spinner" aria-hidden="true"></span>
-                    <span class="boot-label" id="loading-title">Preparing antiX stream…</span>
+                    <span class="boot-label" id="loading-title">Preparing workstation…</span>
                     <span class="boot-detail" id="loading-detail"></span>
                 </div>
                 <div class="progress-track"><div class="progress-fill" id="loading-bar"></div></div>
@@ -211,29 +245,32 @@
                 <canvas></canvas>
             </div>
 
-            <!-- Native 16 GB noVNC Cloud Container -->
+            <!-- Native noVNC X11 Cloud Container -->
             <div id="novnc_container" class="novnc-stage" hidden></div>
+
+            <!-- FusionOS (Windows 11 + macOS + Linux Hybrid OS) Container -->
+            <div id="fusion_container" class="fusion-stage" hidden></div>
         </main>
 
         <!-- Minimal 28px Monospace Telemetry Bar -->
         <footer class="statusbar" aria-label="Virtual machine telemetry">
             <div class="status-left">
-                <span class="capture-chip" id="capture-pill" data-captured="false">Click screen to capture · Ctrl+Alt+G release</span>
+                <span class="capture-chip" id="capture-pill" data-captured="false">Private Owner Workstation · Ready</span>
             </div>
             <div class="status-metrics">
-                <span title="Guest instructions per second &amp; WASM JIT code cache" id="metric-cpu">CPU —</span>
+                <span title="CPU status" id="metric-cpu">CPU —</span>
                 <span class="sep" aria-hidden="true">·</span>
-                <span title="Allocated guest RAM &amp; SVGA VRAM" id="metric-ram">RAM 2048 MB</span>
+                <span title="Memory quota" id="metric-ram">RAM 16 GB</span>
                 <span class="sep" aria-hidden="true">·</span>
-                <span title="Persistent sparse SSD blocks &amp; IDE R/W" id="metric-ssd">SSD 0 B / 8 GB</span>
+                <span title="Persistent storage" id="metric-ssd">Vault Ready</span>
                 <span class="sep" aria-hidden="true">·</span>
-                <span title="ISO stream cache hit rate &amp; network I/O" id="metric-stream">Stream idle</span>
+                <span title="Active transport" id="metric-stream">Idle</span>
                 <span class="sep" aria-hidden="true">·</span>
-                <span title="Active guest display mode" id="metric-display">80×25 text</span>
+                <span title="Display resolution" id="metric-display">HiDPI</span>
                 <span class="sep" aria-hidden="true">·</span>
-                <span title="Last VM auto-save / snapshot status" id="metric-save">No save</span>
+                <span title="Save status" id="metric-save">Manual Save</span>
                 <span class="sep" aria-hidden="true">·</span>
-                <span title="Active machine uptime" id="metric-uptime">0s</span>
+                <span title="Session uptime" id="metric-uptime">0s</span>
             </div>
         </footer>
 
@@ -241,48 +278,69 @@
         <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
         <aside class="drawer" id="settings-drawer" aria-label="Virtual machine configuration" hidden>
             <header class="drawer-header">
-                <h2>Machine &amp; Hardware Overdrive</h2>
+                <h2>Workstation Security &amp; Hardware</h2>
                 <button type="button" class="btn btn-ghost btn-xs" id="btn-close-drawer" aria-label="Close configuration">Esc</button>
             </header>
 
             <div class="drawer-body">
-                <!-- Section 0: Instant Saved VM & Auto-Resume -->
+                <!-- Section A: Owner Password & Private Lock -->
+                <section class="panel-group">
+                    <div class="group-head">
+                        <h3>Owner Password Security</h3>
+                        <span class="group-meta">PBKDF2 + HMAC</span>
+                    </div>
+                    <div class="grid-2">
+                        <div class="field">
+                            <label for="owner-old-password">Current Password</label>
+                            <input id="owner-old-password" type="password" placeholder="Current password" autocomplete="current-password">
+                        </div>
+                        <div class="field">
+                            <label for="owner-new-password">New Password</label>
+                            <input id="owner-new-password" type="password" placeholder="New password (4+ chars)" autocomplete="new-password">
+                        </div>
+                    </div>
+                    <div class="row-actions">
+                        <button type="button" class="btn btn-xs btn-save" id="btn-change-owner-password">Update Owner Password</button>
+                        <button type="button" class="btn btn-xs btn-danger-outline" id="btn-drawer-lock">Lock Website Now</button>
+                    </div>
+                </section>
+
+                <!-- Section 0: Instant Saved VM & Cloud Vault -->
                 <section class="panel-group">
                     <div class="group-head">
                         <h3>Saved VM &amp; Cloud Vault</h3>
-                        <span class="group-meta" id="autosave-badge">Supabase + IndexedDB</span>
+                        <span class="group-meta" id="autosave-badge">Supabase Vault</span>
                     </div>
 
                     <div class="field" style="margin-bottom: 8px;">
-                        <label for="novnc-save-key-input">noVNC Cloud Save Key (Sync across devices)</label>
+                        <label for="novnc-save-key-input">Cloud Save Key (Shared between Render, Codespaces &amp; FusionOS)</label>
                         <div class="inline-field">
-                            <input id="novnc-save-key-input" type="text" spellcheck="false" autocomplete="off" placeholder="vmk-...">
+                            <input id="novnc-save-key-input" type="text" spellcheck="false" autocomplete="off" placeholder="axvm_...">
                             <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-save-key">Copy</button>
                         </div>
                     </div>
 
                     <label class="toggle-row">
                         <input type="checkbox" id="chk-autosave-vm" checked>
-                        <span>Auto-save local WASM VM on Pause/Power Off (noVNC Cloud saves manually via <strong>Save VM</strong>)</span>
+                        <span>Auto-save offline WASM VM on Pause/Power Off (Cloud &amp; FusionOS save manually via <strong>Save VM</strong>)</span>
                     </label>
                     <label class="toggle-row">
                         <input type="checkbox" id="chk-autoresume-visit">
-                        <span>Auto-boot right into VM immediately upon opening website</span>
+                        <span>Auto-boot right into OS immediately after unlocking website</span>
                     </label>
-                    <p class="field-hint">In <strong>noVNC Cloud</strong> mode, press <strong>Save VM</strong> in the top bar anytime to snapshot your <code>/home/demo</code> workspace to Supabase forever, and auto-restore it in &lt;3s on every boot.</p>
                 </section>
 
                 <!-- Section 1: CPU, Memory & GPU Overdrive -->
                 <section class="panel-group">
                     <div class="group-head">
-                        <h3>CPU, RAM &amp; GPU Overdrive</h3>
+                        <h3>WASM CPU, RAM &amp; GPU Overdrive</h3>
                         <span class="group-meta" id="mem64-badge">Checking mem64…</span>
                     </div>
 
                     <div class="preset-row">
-                        <button type="button" class="btn btn-xs" id="btn-preset-balanced" title="3 GB RAM + 128 MB SVGA VRAM + 16 GB SSD (Supports instant VM snapshots)">3 GB Max Snap</button>
-                        <button type="button" class="btn btn-xs" id="btn-preset-overdrive" title="8 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD + VirtIO 9000 MTU">8 GB Overdrive</button>
-                        <button type="button" class="btn btn-xs" id="btn-preset-extreme" title="16 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD (Absolute v86_64 ceiling)">16 GB Ceiling</button>
+                        <button type="button" class="btn btn-xs" id="btn-preset-balanced">3 GB Max Snap</button>
+                        <button type="button" class="btn btn-xs" id="btn-preset-overdrive">8 GB Overdrive</button>
+                        <button type="button" class="btn btn-xs" id="btn-preset-extreme">16 GB Ceiling</button>
                     </div>
 
                     <div class="grid-2">
@@ -354,7 +412,7 @@
                     <div class="field">
                         <label for="source-mode-select">Media source</label>
                         <select id="source-mode-select">
-                            <option value="stream">Built-in OS catalog (antiX HTTPS 206 / ApexOS 64)</option>
+                            <option value="stream">Built-in OS catalog (FusionOS / antiX / ApexOS 64)</option>
                             <option value="file">Local .iso / .img / bzImage file</option>
                             <option value="url">Custom HTTPS .iso URL</option>
                         </select>
@@ -424,7 +482,6 @@
                     <div class="field">
                         <label for="disk-size-select">Virtual SSD capacity (up to 64 GB sparse)</label>
                         <select id="disk-size-select"></select>
-                        <p class="field-hint">Zero RAM or storage is used for unwritten blocks. Survives reboots and pairs with saved VM snapshots.</p>
                     </div>
 
                     <div class="row-actions">
@@ -480,7 +537,7 @@
                 <!-- Section 5: Snapshots -->
                 <section class="panel-group">
                     <div class="group-head">
-                        <h3>Machine Snapshots (Compressed)</h3>
+                        <h3>WASM Machine Snapshots</h3>
                     </div>
 
                     <div class="inline-input">
@@ -503,7 +560,7 @@
                 <details class="panel-group details-group" id="os-guide-section">
                     <summary>Supported Operating Systems &amp; <code>v86_64</code> Limits</summary>
                     <div class="details-content">
-                        <p class="field-hint">What operating systems can boot in this emulator, why they work, and the exact architectural ceilings of <code>v86_64</code>:</p>
+                        <p class="field-hint">What operating systems can boot in this emulator and the exact architectural ceilings of <code>v86_64</code>:</p>
                         <div class="os-matrix-list" id="os-matrix-list"></div>
                         <span class="sub-label">Verified Hardware Ceilings</span>
                         <div class="os-matrix-list" id="hw-ceilings-list"></div>
@@ -516,7 +573,7 @@
                     <div class="details-content">
                         <pre class="console-box" id="serial-output" aria-live="off"></pre>
                         <form class="inline-input" id="serial-form">
-                            <input id="serial-input" type="text" placeholder="Send command to ttyS0 (e.g. bench, pci, memtest)…" autocomplete="off" spellcheck="false">
+                            <input id="serial-input" type="text" placeholder="Send command to ttyS0…" autocomplete="off" spellcheck="false">
                             <button type="submit" class="btn btn-xs" id="btn-send-serial" disabled>Send</button>
                         </form>
                         <div class="row-actions">

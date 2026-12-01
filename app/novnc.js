@@ -335,13 +335,18 @@ export function getOrCreateSaveKey(explicitKey = "", storage = globalThis.localS
 /**
  * Query the zero-expiration Supabase Save Vault for metadata on the active Save Key.
  */
-export async function fetchVaultSaveMeta(saveKey, { fetchImpl = globalThis.fetch, vaultUrl = NOVNC_VAULT_URL } = {}) {
+export async function fetchVaultSaveMeta(
+    saveKey,
+    { fetchImpl = globalThis.fetch, vaultUrl = NOVNC_VAULT_URL, ownerToken = "" } = {},
+) {
     if (!saveKey || saveKey.length < 12) return { ok: false, exists: false };
     const doFetch = (...args) => fetchImpl(...args);
+    const headers = { "X-Save-Key": saveKey };
+    if (ownerToken) headers["X-Owner-Token"] = ownerToken;
     try {
         const res = await doFetch(`${vaultUrl}/meta`, {
             method: "GET",
-            headers: { "X-Save-Key": saveKey },
+            headers,
             cache: "no-store",
         });
         if (!res.ok) return { ok: false, exists: false };
@@ -400,6 +405,7 @@ export class NoVncEngine extends EventTarget {
         this.state = "stopped"; // stopped | starting | running | error
         this.endpoint = null;
         this.saveKey = "";
+        this.ownerToken = "";
         this.hostSpecs = null;
         this.startedAt = 0;
         this.lastWidth = 0;
@@ -429,10 +435,13 @@ export class NoVncEngine extends EventTarget {
         return this.stageEl;
     }
 
-    async wakeBackend(endpoint, saveKey, { autoRestore = true, signal, onStatus } = {}) {
+    async wakeBackend(endpoint, saveKey, { autoRestore = true, ownerToken = "", signal, onStatus } = {}) {
         const wakeUrl = `${endpoint.httpBase}/api/wake${endpoint.apiQuery || ""}`;
         const maxAttempts = endpoint.isCodespaceBridge ? 2 : (endpoint.isCloudWakeable ? 28 : 2);
         const effectiveKey = autoRestore ? saveKey : "";
+        const headers = {};
+        if (effectiveKey) headers["X-Save-Key"] = effectiveKey;
+        if (ownerToken) headers["X-Owner-Token"] = ownerToken;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
             if (attempt > 0) {
@@ -441,10 +450,15 @@ export class NoVncEngine extends EventTarget {
             try {
                 const res = await this.fetchImpl(wakeUrl, {
                     method: "POST",
-                    headers: effectiveKey ? { "X-Save-Key": effectiveKey } : {},
+                    headers,
                     cache: "no-store",
                     signal,
                 });
+                if (res.status === 401) {
+                    const authErr = new Error("Owner password session expired — please unlock again.");
+                    authErr.code = "OWNER_AUTH_REQUIRED";
+                    throw authErr;
+                }
                 if (res.ok) {
                     const data = await res.json().catch(() => null);
                     if (data && data.ok) {
@@ -464,7 +478,12 @@ export class NoVncEngine extends EventTarget {
                     return null;
                 }
             } catch (err) {
-                if (err?.name === "AbortError" || signal?.aborted || err?.code === "CODESPACE_SLEEPING") {
+                if (
+                    err?.name === "AbortError"
+                    || signal?.aborted
+                    || err?.code === "CODESPACE_SLEEPING"
+                    || err?.code === "OWNER_AUTH_REQUIRED"
+                ) {
                     throw err;
                 }
                 if (!endpoint.isCloudWakeable && attempt >= 1) return null;
@@ -482,6 +501,7 @@ export class NoVncEngine extends EventTarget {
         endpointUrl,
         password = "",
         saveKey = "",
+        ownerToken = "",
         autoRestore = true,
         scaleViewport = true,
         resizeSession = true,
@@ -499,6 +519,7 @@ export class NoVncEngine extends EventTarget {
 
         this.endpoint = normalized;
         this.saveKey = saveKey || "";
+        this.ownerToken = ownerToken || "";
         this.#setState("starting");
 
         const t0 = performance.now();
@@ -506,6 +527,7 @@ export class NoVncEngine extends EventTarget {
 
         const wakeData = await this.wakeBackend(normalized, this.saveKey, {
             autoRestore,
+            ownerToken: this.ownerToken,
             signal,
             onStatus,
         });
@@ -624,9 +646,12 @@ export class NoVncEngine extends EventTarget {
             };
 
             try {
+                const wsConnectUrl = this.ownerToken
+                    ? `${normalized.wsUrl}${normalized.wsUrl.includes("?") ? "&" : "?"}token=${encodeURIComponent(this.ownerToken)}`
+                    : normalized.wsUrl;
                 const created = this.rfbFactory
-                    ? this.rfbFactory(stage, normalized.wsUrl, rfbOptions)
-                    : new RfbClass(stage, normalized.wsUrl, rfbOptions);
+                    ? this.rfbFactory(stage, wsConnectUrl, rfbOptions)
+                    : new RfbClass(stage, wsConnectUrl, rfbOptions);
                 if (created && typeof created.then === "function") {
                     created.then(attachRfb).catch((err) => {
                         if (settled) return;
@@ -652,12 +677,14 @@ export class NoVncEngine extends EventTarget {
     async saveWorkspace({ label = "antiX 16GB Cloud VM" } = {}) {
         if (!this.endpoint) throw new Error("Connect to the noVNC Cloud VM first.");
         if (!this.saveKey) throw new Error("Missing cloud Save Key.");
+        const headers = {
+            "X-Save-Key": this.saveKey,
+            "X-Save-Label": label,
+        };
+        if (this.ownerToken) headers["X-Owner-Token"] = this.ownerToken;
         const res = await this.fetchImpl(`${this.endpoint.httpBase}/api/save${this.endpoint.apiQuery || ""}`, {
             method: "POST",
-            headers: {
-                "X-Save-Key": this.saveKey,
-                "X-Save-Label": label,
-            },
+            headers,
         });
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.ok) {
