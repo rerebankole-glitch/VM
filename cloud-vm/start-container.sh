@@ -157,8 +157,13 @@ cat > "$HOME/.vnc/xstartup" <<'EOF'
 #!/bin/sh
 unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
+# Apply the FusionOS wallpaper now AND again once IceWM is up: IceWM draws
+# its own theme background at startup, which can cover the first apply.
 if command -v xwallpaper >/dev/null 2>&1 && [ -f "$HOME/fusionos-wallpaper.png" ]; then
     xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null || xsetroot -solid "#0b1120" 2>/dev/null || true
+    ( sleep 3
+      xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null || true
+    ) &
 else
     xsetroot -solid "#0b1120" 2>/dev/null || true
 fi
