@@ -374,7 +374,9 @@ async def handle_health(request: web.Request) -> web.Response:
 
 
 async def handle_wake(request: web.Request) -> web.Response:
+    has_token = bool(extract_owner_token(request))
     if not await verify_owner_access(request):
+        ws_log({"stage": "wake", "result": "401", "hasToken": has_token})
         return web.json_response({"ok": False, "error": "Owner password required."}, status=401)
 
     upstream = extract_upstream_codespace(request)
@@ -383,6 +385,7 @@ async def handle_wake(request: web.Request) -> web.Response:
 
     save_key = extract_save_key(request)
     owner_token = extract_owner_token(request)
+    ws_log({"stage": "wake", "result": "gate-pass", "hasToken": has_token, "hasSaveKey": bool(save_key)})
     restore_info = {"restored": False}
     if save_key and save_key not in RESTORED_KEYS:
         async with SAVE_LOCK:
@@ -396,12 +399,14 @@ async def handle_wake(request: web.Request) -> web.Response:
     for _ in range(35):
         specs = read_host_specs()
         if specs["vncReady"]:
+            ws_log({"stage": "wake", "result": "ready", "restored": bool(restore_info.get("restored"))})
             return web.json_response(
                 {**specs, "restore": restore_info, **restore_info},
                 headers={"Cache-Control": "no-store"},
             )
         await asyncio.sleep(0.1)
 
+    ws_log({"stage": "wake", "result": "vnc-timeout", "restored": bool(restore_info.get("restored"))})
     return web.json_response(
         {**read_host_specs(), "restore": restore_info, **restore_info},
         headers={"Cache-Control": "no-store"},
@@ -641,10 +646,21 @@ async def bridge_upstream_websocket(
     return ws
 
 
+def _ws_req_meta(request: web.Request) -> dict:
+    """Client fingerprints for diagnosing who/what a handshake came from."""
+    return {
+        "ua": (request.headers.get("User-Agent") or "")[:90],
+        "origin": (request.headers.get("Origin") or "")[:80],
+        "ext": (request.headers.get("Sec-WebSocket-Extensions") or "")[:80],
+        "proto": (request.headers.get("Sec-WebSocket-Protocol") or "")[:40],
+    }
+
+
 async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
     has_token = bool(extract_owner_token(request))
+    meta = _ws_req_meta(request)
     if not await verify_owner_access(request):
-        ws_log({"stage": "gate", "result": "401", "hasToken": has_token})
+        ws_log({"stage": "gate", "result": "401", "hasToken": has_token, **meta})
         raise web.HTTPUnauthorized(text="Owner password required.")
 
     protocols = []
@@ -656,9 +672,9 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
     try:
         await ws.prepare(request)
     except Exception as exc:
-        ws_log({"stage": "prepare", "result": f"failed: {type(exc).__name__}", "hasToken": has_token})
+        ws_log({"stage": "prepare", "result": f"failed: {type(exc).__name__}", "hasToken": has_token, **meta})
         raise
-    ws_log({"stage": "prepare", "result": "101", "hasToken": has_token})
+    ws_log({"stage": "prepare", "result": "101", "hasToken": has_token, **meta})
 
     upstream = extract_upstream_codespace(request)
     if upstream:
@@ -679,17 +695,24 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
         return ws
     ws_log({"stage": "vnc-tcp", "result": "connected", "hasToken": has_token})
 
+    stats = {"clientBytes": 0, "serverBytes": 0}
+
     async def ws_to_tcp():
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
+                    stats["clientBytes"] += len(msg.data)
                     writer.write(msg.data)
                     await writer.drain()
                 elif msg.type == WSMsgType.TEXT:
+                    stats["clientBytes"] += len(msg.data)
                     writer.write(msg.data.encode("latin1", errors="ignore"))
                     await writer.drain()
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                    ws_log({"stage": "bridge", "dir": "client->vnc", "result": str(msg.type), **stats})
                     break
+        except Exception as exc:
+            ws_log({"stage": "bridge", "dir": "client->vnc", "result": f"{type(exc).__name__}: {exc}", **stats})
         finally:
             try:
                 writer.close()
@@ -701,14 +724,24 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
             while not ws.closed:
                 chunk = await reader.read(65536)
                 if not chunk:
+                    ws_log({"stage": "bridge", "dir": "vnc->client", "result": "vnc-eof", **stats})
                     break
+                stats["serverBytes"] += len(chunk)
                 await ws.send_bytes(chunk)
+        except Exception as exc:
+            ws_log({"stage": "bridge", "dir": "vnc->client", "result": f"{type(exc).__name__}: {exc}", **stats})
         finally:
             if not ws.closed:
                 await ws.close()
-            ws_log({"stage": "close", "result": "normal"})
 
     await asyncio.gather(ws_to_tcp(), tcp_to_ws(), return_exceptions=True)
+    ws_log({
+        "stage": "close",
+        "result": "normal",
+        "closeCode": ws.close_code,
+        "closeReason": (ws.close_reason or "")[:80],
+        **stats,
+    })
     return ws
 
 
