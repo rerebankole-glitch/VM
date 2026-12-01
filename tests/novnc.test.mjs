@@ -399,12 +399,29 @@ test("vendored rfb.js exposes fail/close details, server sends no-cache, start s
     // after that every boot's WebSocket died instantly with close 1006
     // ("Too many security failures").
     assert.match(startSrc, /\/proc\/net\/tcp/, "start script must wait for the RFB port via the passive /proc listen table");
-    assert.match(startSrc, /:170D/, "start script must match port 5901 (0x170D) in LISTEN state");
+    assert.match(
+        startSrc,
+        /port_hex = '%04X' % int\(os\.environ\.get\('VNC_PORT'/,
+        "passive wait must derive the LISTEN port hex from VNC_PORT",
+    );
     assert.doesNotMatch(
         startSrc,
         /create_connection/,
         "start script must never open a bare TCP connection to VNC (triggers the blacklist)",
     );
+
+    // Render injects /portdetectorv2 which bare-connects every listening
+    // port every second — that is what fills the failure counter. Both the
+    // boot script and a server-side watchdog must keep it dead, and VNC
+    // must sit on a non-default port as defense in depth.
+    assert.match(startSrc, /pkill -x portdetectorv2/, "start script must kill Render's port detector");
+    assert.match(startSrc, /-rfbport "\$VNC_PORT"/, "Xtigervnc must listen on the configurable VNC_PORT");
+    assert.match(
+        serverSrc,
+        /portdetectorv2/,
+        "server.py must keep a watchdog against the injected port detector",
+    );
+    assert.match(serverSrc, /pkill", "-x", "portdetectorv2"/, "watchdog must pkill the detector by exact name");
 
     // Same rule for the health/wake readiness probe — it runs on every
     // /api/health ping (Render checks every few seconds).

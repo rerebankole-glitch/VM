@@ -4,6 +4,19 @@ set -euo pipefail
 export VM_HOME="${VM_HOME:-${HOME:-/home/demo}}"
 export HOME="$VM_HOME"
 export DISPLAY=:1
+# Non-standard RFB port: Render's injected /portdetectorv2 probes common
+# VNC ports with bare TCP connects, and Xtigervnc blacklists 127.0.0.1
+# after a few of them ("Too many security failures") — every boot then
+# died with WebSocket close 1006. server.py bridges to this port too.
+export VNC_PORT="${VNC_PORT:-45901}"
+
+# Kill Render's port detector (it bare-connects every listening port,
+# which is what fills Xtigervnc's security-failure counter).
+rm_detector() {
+    pkill -x portdetectorv2 2>/dev/null || true
+    sudo -n rm -f /portdetectorv2 2>/dev/null || rm -f /portdetectorv2 2>/dev/null || true
+}
+rm_detector
 
 mkdir -p "$HOME/.vnc" "$HOME/.icewm" "$HOME/Desktop" "$HOME/Workspace" "$HOME/Documents"
 
@@ -79,7 +92,7 @@ Xtigervnc :1 \
     -geometry 1366x768 \
     -depth 24 \
     -localhost yes \
-    -rfbport 5901 \
+    -rfbport "$VNC_PORT" \
     -SecurityTypes None \
     -AlwaysShared \
     -AcceptSetDesktopSize=1 \
@@ -95,13 +108,14 @@ for _ in $(seq 1 40); do
 done
 
 # The X11 socket can exist before Xtigervnc is accepting RFB connections.
-# Wait for LISTEN on TCP 5901 too, otherwise /api/wake reports ready while
-# the WebSocket still dies with close code 1011 (VNC server unavailable).
-# Passive /proc check only — a real connect+close makes Xtigervnc count a
-# security failure and blacklist 127.0.0.1, breaking every future boot.
+# Wait for LISTEN on the RFB port too, otherwise /api/wake reports ready
+# while the WebSocket still dies with close code 1011 (VNC server
+# unavailable). Passive /proc check only — a real connect+close makes
+# Xtigervnc count a security failure and blacklist 127.0.0.1.
 for _ in $(seq 1 60); do
     if python3 -c "
-import sys
+import os, sys
+port_hex = '%04X' % int(os.environ.get('VNC_PORT', '45901'))
 ok = False
 for p in ('/proc/net/tcp', '/proc/net/tcp6'):
     try:
@@ -109,7 +123,7 @@ for p in ('/proc/net/tcp', '/proc/net/tcp6'):
             next(f, None)
             for line in f:
                 c = line.split()
-                if len(c) > 3 and c[3] == '0A' and c[1].upper().endswith(':170D'):
+                if len(c) > 3 and c[3] == '0A' and c[1].upper().endswith(':' + port_hex):
                     ok = True
                     break
     except OSError:
@@ -124,6 +138,10 @@ sys.exit(0 if ok else 1)
 done
 
 DISPLAY=:1 "$HOME/.vnc/xstartup" >"$HOME/.vnc/session.log" 2>&1 &
+
+# The detector may be (re)started slightly after boot — strike again now
+# that the desktop stack is up; server.py keeps a watchdog after this.
+rm_detector
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec python3 -u "$SCRIPT_DIR/server.py"

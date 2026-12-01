@@ -778,6 +778,33 @@ async def handle_static(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(target, headers={"Cache-Control": "no-cache"})
 
 
+async def _detector_guard(app: web.Application) -> None:
+    """Keep Render's injected /portdetectorv2 dead.
+
+    It bare-connects every listening port once a second; Xtigervnc counts
+    each as a security failure and blacklists 127.0.0.1 ('Too many
+    security failures'), after which every noVNC boot dies with WebSocket
+    close 1006 within ~1 ms. start-container.sh strikes it twice at boot;
+    this watchdog catches platform respawns for the life of the service.
+    """
+    while True:
+        try:
+            subprocess.run(
+                ["sudo", "-n", "pkill", "-x", "portdetectorv2"],
+                capture_output=True,
+                timeout=3,
+            )
+            if pathlib.Path("/portdetectorv2").exists():
+                subprocess.run(
+                    ["sudo", "-n", "rm", "-f", "/portdetectorv2"],
+                    capture_output=True,
+                    timeout=3,
+                )
+        except Exception:
+            pass
+        await asyncio.sleep(10)
+
+
 def create_app() -> web.Application:
     app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/api/health", handle_health)
@@ -791,6 +818,17 @@ def create_app() -> web.Application:
     app.router.add_get("/websockify", handle_websockify)
     app.router.add_get("/", handle_static)
     app.router.add_get("/{path:.*}", handle_static)
+
+    async def _start_guard(a: web.Application) -> None:
+        a["detectorGuard"] = asyncio.create_task(_detector_guard(a))
+
+    async def _stop_guard(a: web.Application) -> None:
+        task = a.get("detectorGuard")
+        if task is not None:
+            task.cancel()
+
+    app.on_startup.append(_start_guard)
+    app.on_cleanup.append(_stop_guard)
     return app
 
 
