@@ -259,14 +259,16 @@ async def _run_cmd(argv, timeout: float):
     except (FileNotFoundError, OSError):
         return None, ""
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         proc.kill()
         try:
-            out, _ = await proc.communicate()
+            out, err = await proc.communicate()
         except Exception:
-            out = b""
-    return proc.returncode, (out or b"").decode("utf-8", errors="replace")
+            out, err = b"", b""
+    text = (out or b"").decode("utf-8", errors="replace")
+    text += (err or b"").decode("utf-8", errors="replace")
+    return proc.returncode, text
 
 
 async def probe_gpu() -> None:
@@ -294,7 +296,9 @@ async def probe_gpu() -> None:
             "cores": os.cpu_count() or 1,
         }
     )
-    code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], timeout=9)
+    # llvmpipe JIT-compiles shaders on first draw under boot load — allow
+    # well past the 5 s window before glxgears prints its first FPS line.
+    code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], timeout=16)
     m = re.search(r"([\d.]+)\s+frames in\s+[\d.]+\s+seconds\s*=\s*([\d.]+)\s*FPS", out)
     if m:
         GPU_INFO["frames"] = int(float(m.group(1)))
