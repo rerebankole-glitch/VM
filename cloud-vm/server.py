@@ -166,6 +166,50 @@ def is_vnc_ready() -> bool:
         return False
 
 
+def read_cgroup_mem() -> dict:
+    """Real container memory limits — /proc/meminfo reports the HOST, not us."""
+    info: dict = {}
+    try:
+        with open("/sys/fs/cgroup/memory.max", encoding="utf-8") as f:
+            raw = f.read().strip()
+        info["containerRamLimitMB"] = None if raw == "max" else int(raw) // (1024 * 1024)
+    except (OSError, ValueError):
+        try:
+            with open("/sys/fs/cgroup/memory/memory.limit_in_bytes", encoding="utf-8") as f:
+                val = int(f.read().strip())
+            if val < (1 << 62):  # skip the "no limit" sentinel
+                info["containerRamLimitMB"] = val // (1024 * 1024)
+        except (OSError, ValueError):
+            pass
+    for cur_path in ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory/memory.usage_in_bytes"):
+        try:
+            with open(cur_path, encoding="utf-8") as f:
+                info["containerRamUsedMB"] = int(f.read().strip()) // (1024 * 1024)
+            break
+        except (OSError, ValueError):
+            continue
+    try:
+        with open("/sys/fs/cgroup/memory.events", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("oom_kill "):
+                    info["oomKills"] = int(line.split()[1])
+                    break
+    except (OSError, ValueError, IndexError):
+        pass
+    return info
+
+
+# Rolling log of WebSocket handshake outcomes (no secrets) so a client-side
+# "close 1006" can be matched against what the server actually did.
+WS_LOG: list[dict] = []
+
+
+def ws_log(entry: dict) -> None:
+    entry["t"] = round(time.time(), 3)
+    WS_LOG.append(entry)
+    del WS_LOG[:-24:]
+
+
 def read_host_specs() -> dict:
     cores = os.cpu_count() or 2
     cpu_model = "x86_64 Native Server CPU"
@@ -219,11 +263,13 @@ def read_host_specs() -> dict:
         "ramTotalMB": ram_total_mb,
         "ramAvailMB": ram_avail_mb,
         "ramUsedMB": max(0, ram_total_mb - ram_avail_mb),
+        **read_cgroup_mem(),
         "diskTotalGB": disk_total_gb,
         "diskFreeGB": disk_free_gb,
         "diskUsedGB": round(max(0.0, disk_total_gb - disk_free_gb), 1),
         "loadavg": loadavg,
         "uptimeSeconds": round(time.time() - BOOTED_AT, 1),
+        "wsLog": list(WS_LOG),
     }
 
 
@@ -596,7 +642,9 @@ async def bridge_upstream_websocket(
 
 
 async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
+    has_token = bool(extract_owner_token(request))
     if not await verify_owner_access(request):
+        ws_log({"stage": "gate", "result": "401", "hasToken": has_token})
         raise web.HTTPUnauthorized(text="Owner password required.")
 
     protocols = []
@@ -605,7 +653,12 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
         protocols.append("binary")
 
     ws = web.WebSocketResponse(protocols=protocols, max_msg_size=16 * 1024 * 1024, heartbeat=25.0)
-    await ws.prepare(request)
+    try:
+        await ws.prepare(request)
+    except Exception as exc:
+        ws_log({"stage": "prepare", "result": f"failed: {type(exc).__name__}", "hasToken": has_token})
+        raise
+    ws_log({"stage": "prepare", "result": "101", "hasToken": has_token})
 
     upstream = extract_upstream_codespace(request)
     if upstream:
@@ -620,8 +673,11 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
         if sock is not None:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     except Exception:
+        ws_log({"stage": "vnc-tcp", "result": "unavailable", "hasToken": has_token})
         await ws.close(code=1011, message=b"VNC server unavailable")
+        ws_log({"stage": "close", "result": "1011"})
         return ws
+    ws_log({"stage": "vnc-tcp", "result": "connected", "hasToken": has_token})
 
     async def ws_to_tcp():
         try:
@@ -650,6 +706,7 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
         finally:
             if not ws.closed:
                 await ws.close()
+            ws_log({"stage": "close", "result": "normal"})
 
     await asyncio.gather(ws_to_tcp(), tcp_to_ws(), return_exceptions=True)
     return ws
