@@ -91,19 +91,19 @@
                 <div class="novnc-panel" id="novnc-cloud-panel">
                     <div class="novnc-panel-head">
                         <span class="novnc-panel-title">⚡ 16 GB Native noVNC Cloud · &lt;2s Boot · Zero Expiration</span>
-                        <span class="turbo-badge" id="novnc-status-pill">Paste Cloud VM URL</span>
+                        <span class="turbo-badge" id="novnc-status-pill">Ready · antix-novnc-vm.onrender.com</span>
                     </div>
                     <div class="novnc-url-row">
-                        <input id="novnc-url-input" type="text" placeholder="Paste Codespaces or Render URL (e.g. https://...-7860.app.github.dev or https://antix-novnc-vm.onrender.com)" spellcheck="false" autocomplete="off">
-                        <button type="button" class="btn btn-save btn-sm" id="btn-novnc-connect">Use noVNC</button>
-                        <button type="button" class="btn btn-ghost btn-xs" id="btn-novnc-clear" hidden title="Switch back to offline browser WASM mode">WASM Mode</button>
+                        <input id="novnc-url-input" type="text" value="https://antix-novnc-vm.onrender.com" placeholder="Paste Codespaces or Render URL (e.g. https://...-7860.app.github.dev or https://antix-novnc-vm.onrender.com)" spellcheck="false" autocomplete="off">
+                        <button type="button" class="btn btn-save btn-sm" id="btn-novnc-connect">Connected</button>
+                        <button type="button" class="btn btn-ghost btn-xs" id="btn-novnc-clear" title="Switch back to offline browser WASM mode">WASM Mode</button>
                     </div>
                     <details class="novnc-setup-details" id="novnc-setup-details">
-                        <summary>Launch your free official noVNC Linux backend in 1 click ($0 forever, VNC-approved, no file uploads)</summary>
+                        <summary>Connected to <code>antix-novnc-vm.onrender.com</code> · Switch to 16 GB Codespace or custom noVNC URL</summary>
                         <ol class="novnc-steps">
-                            <li><strong>Option A — 16 GB RAM / 4 vCPU (Fastest):</strong> Open <a href="https://codespaces.new/rerebankole-glitch/VM?tree=arena/bb3fc111-vm" target="_blank" rel="noopener noreferrer">1-Click GitHub Codespace</a> (120 free core-hrs/month forever, 100% official VNC support — opens your live 16 GB noVNC VM Website automatically on port <code>7860</code>!).</li>
-                            <li><strong>Option B — Permanent Public URL:</strong> Open <a href="https://dashboard.render.com/blueprint/new?repo=https://github.com/rerebankole-glitch/VM/tree/arena/bb3fc111-vm" target="_blank" rel="noopener noreferrer">1-Click Render Free Docker</a> (750 free hrs/month forever, no credit card, builds <code>Dockerfile</code> automatically).</li>
-                            <li>Open that URL directly (or paste it above) — press <strong>Boot</strong> for &lt;2s native Linux and press <strong>Save VM</strong> anytime to save permanently to Supabase!</li>
+                            <li><strong>Live Now (Default):</strong> <a href="https://antix-novnc-vm.onrender.com" target="_blank" rel="noopener noreferrer">https://antix-novnc-vm.onrender.com</a> (8-core AMD EPYC Docker + WebSocket <code>noVNC</code> + Supabase Save Vault).</li>
+                            <li><strong>16 GB RAM Boost (Optional):</strong> Open <a href="https://codespaces.new/rerebankole-glitch/VM?tree=arena/bb3fc111-vm" target="_blank" rel="noopener noreferrer">1-Click GitHub Codespace</a> (4 vCPU · 16 GB RAM · 120 free core-hrs/month forever) and paste its port <code>7860</code> URL above or open it directly!</li>
+                            <li>Press <strong>Boot</strong> for &lt;2s native Linux and press <strong>Save VM</strong> anytime to save permanently to your Supabase Vault!</li>
                         </ol>
                     </details>
                 </div>

@@ -240,7 +240,7 @@ const DEFAULT_NOVNC_SPACE = (() => {
     if (/\.(app\.github\.dev|onrender\.com)$/i.test(host)) {
         return globalThis.location.origin;
     }
-    return "";
+    return "https://antix-novnc-vm.onrender.com";
 })();
 const cleanedSavedNovnc = /rerebankole[/-]antix-vnc/i.test(savedPrefs.novncUrl || "")
     ? ""
