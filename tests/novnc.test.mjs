@@ -1,0 +1,195 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+    DEFAULT_NOVNC_VAULT_URL,
+    NoVncEngine,
+    getOrCreateSaveKey,
+    normalizeNoVncEndpoint,
+} from "../app/novnc.js";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("normalizeNoVncEndpoint converts Hugging Face Space shorthand, URLs, and WSS endpoints", () => {
+    const fromSlug = normalizeNoVncEndpoint("rerebankole/antix-cloud-vm");
+    assert.equal(fromSlug.ok, true);
+    assert.equal(fromSlug.httpBase, "https://rerebankole-antix-cloud-vm.hf.space");
+    assert.equal(fromSlug.wsUrl, "wss://rerebankole-antix-cloud-vm.hf.space/websockify");
+
+    const fromSpacesUrl = normalizeNoVncEndpoint("https://huggingface.co/spaces/User_One/My_Linux_VM/tree/main");
+    assert.equal(fromSpacesUrl.ok, true);
+    assert.equal(fromSpacesUrl.httpBase, "https://user-one-my-linux-vm.hf.space");
+    assert.equal(fromSpacesUrl.wsUrl, "wss://user-one-my-linux-vm.hf.space/websockify");
+
+    const fromDirect = normalizeNoVncEndpoint("https://demo-antix.hf.space/");
+    assert.equal(fromDirect.ok, true);
+    assert.equal(fromDirect.httpBase, "https://demo-antix.hf.space");
+    assert.equal(fromDirect.wsUrl, "wss://demo-antix.hf.space/websockify");
+
+    const fromCodespacePreview = normalizeNoVncEndpoint("https://fuzzy-doodle-7860.preview.app.github.dev/");
+    assert.equal(fromCodespacePreview.ok, true);
+    assert.equal(fromCodespacePreview.httpBase, "https://fuzzy-doodle-7860.app.github.dev");
+    assert.equal(fromCodespacePreview.wsUrl, "wss://fuzzy-doodle-7860.app.github.dev/websockify");
+    assert.equal(fromCodespacePreview.isCloudWakeable, true);
+
+    const fromRender = normalizeNoVncEndpoint("https://antix-novnc-vm.onrender.com");
+    assert.equal(fromRender.ok, true);
+    assert.equal(fromRender.httpBase, "https://antix-novnc-vm.onrender.com");
+    assert.equal(fromRender.wsUrl, "wss://antix-novnc-vm.onrender.com/websockify");
+    assert.equal(fromRender.isCloudWakeable, true);
+
+    const fromLocalWs = normalizeNoVncEndpoint("ws://127.0.0.1:7860/websockify");
+    assert.equal(fromLocalWs.ok, true);
+    assert.equal(fromLocalWs.httpBase, "http://127.0.0.1:7860");
+    assert.equal(fromLocalWs.wsUrl, "ws://127.0.0.1:7860/websockify");
+
+    assert.equal(normalizeNoVncEndpoint("").ok, false);
+    assert.equal(normalizeNoVncEndpoint("ftp://bad.example.com").ok, false);
+});
+
+test("getOrCreateSaveKey generates 128-bit axvm_* keys and preserves explicit keys", () => {
+    const generated = getOrCreateSaveKey();
+    assert.match(generated, /^axvm_[0-9a-f]{32}$/);
+    assert.equal(getOrCreateSaveKey("my-custom-save-key-12345"), "my-custom-save-key-12345");
+});
+
+test("vendored @novnc/novnc ES modules, Supabase vault source, Codespaces & Render Docker files validate cleanly", () => {
+    assert.ok(DEFAULT_NOVNC_VAULT_URL.includes("novnc-save-vault"));
+    assert.ok(fs.existsSync(path.join(ROOT, "assets/novnc/core/rfb.js")));
+    assert.equal(fs.readFileSync(path.join(ROOT, "assets/novnc/VERSION"), "utf8").trim(), "1.7.0");
+    assert.ok(fs.existsSync(path.join(ROOT, "tools/supabase-novnc-vault.ts")));
+    assert.ok(fs.existsSync(path.join(ROOT, "Dockerfile")));
+    assert.ok(fs.existsSync(path.join(ROOT, "render.yaml")));
+    assert.ok(fs.existsSync(path.join(ROOT, ".devcontainer/devcontainer.json")));
+
+    execFileSync("python3", ["-m", "py_compile", path.join(ROOT, "cloud-vm/server.py")]);
+    execFileSync("bash", ["-n", path.join(ROOT, "cloud-vm/start-container.sh")]);
+    execFileSync("bash", ["-n", path.join(ROOT, "cloud-vm/start-codespace.sh")]);
+});
+
+test("NoVncEngine wakes/auto-restores on start, saves manually on demand, and disconnects cleanly", async () => {
+    const calls = [];
+    const fakeCanvas = {
+        toBlob: (cb) => cb(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" })),
+    };
+    const fakeContainer = {
+        innerHTML: "",
+        querySelector: (sel) => (sel === "canvas" ? fakeCanvas : null),
+    };
+
+    let activeRfb = null;
+    const rfbFactory = (target, wsUrl, options) => {
+        const listeners = new Map();
+        const rfb = {
+            target,
+            wsUrl,
+            options,
+            scaleViewport: false,
+            resizeSession: false,
+            clipViewport: false,
+            focusOnClick: false,
+            qualityLevel: 0,
+            compressionLevel: 0,
+            sentKeys: [],
+            ctrlAltDelCount: 0,
+            clipboardPayloads: [],
+            addEventListener(type, fn) {
+                listeners.set(type, fn);
+            },
+            emit(type, detail = {}) {
+                listeners.get(type)?.({ detail });
+            },
+            focus() {},
+            blur() {},
+            sendCtrlAltDel() {
+                this.ctrlAltDelCount++;
+            },
+            sendKey(keysym, code, down) {
+                this.sentKeys.push({ keysym, code, down });
+            },
+            clipboardPasteFrom(text) {
+                this.clipboardPayloads.push(text);
+            },
+            disconnect() {
+                this.emit("disconnect", { clean: true });
+            },
+        };
+        activeRfb = rfb;
+        setTimeout(() => {
+            rfb.emit("connect", {});
+        }, 5);
+        return rfb;
+    };
+
+    const fetchImpl = async (url, init = {}) => {
+        calls.push({ url, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
+        if (url.endsWith("/api/wake")) {
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    vncReady: true,
+                    restore: { ok: true, restored: true, meta: { sizeBytes: 42_000 } },
+                    host: { cpus: 2, ramTotalMB: 16384, ramUsedMB: 612, diskTotalGB: 50, diskUsedGB: 2.1, loadavg: [0.12] },
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+        }
+        if (url.endsWith("/api/save")) {
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    sizeBytes: 58_112,
+                    vault: { meta: { sizeBytes: 58_112, savedAt: "2026-11-30T12:00:00Z" } },
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+        }
+        if (url.endsWith("/api/health")) {
+            return new Response(
+                JSON.stringify({ ok: true, cpus: 2, ramTotalMB: 16384, ramUsedMB: 640 }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const engine = new NoVncEngine({
+        container: fakeContainer,
+        rfbFactory,
+        fetchImpl,
+    });
+
+    const started = await engine.start({
+        endpointUrl: "demo-user/antix-16gb",
+        saveKey: "vmk-0123456789abcdef0123456789abcdef",
+        autoRestore: true,
+    });
+
+    assert.equal(engine.isRunning, true);
+    assert.equal(started.endpoint.wsUrl, "wss://demo-user-antix-16gb.hf.space/websockify");
+    assert.equal(started.wakeInfo.restore.restored, true);
+    assert.equal(calls[0].url, "https://demo-user-antix-16gb.hf.space/api/wake");
+
+    // Verify manual save ONLY runs when saveWorkspace() is called explicitly
+    assert.equal(calls.filter((c) => c.url.endsWith("/api/save")).length, 0);
+    const saveRes = await engine.saveWorkspace({ label: "My Workspace" });
+    assert.equal(saveRes.sizeBytes, 58_112);
+    assert.equal(calls.filter((c) => c.url.endsWith("/api/save")).length, 1);
+
+    engine.sendEnter();
+    engine.sendCtrlAltDel();
+    engine.sendClipboard("echo hello");
+    assert.equal(activeRfb.sentKeys.length, 2);
+    assert.equal(activeRfb.ctrlAltDelCount, 1);
+    assert.deepEqual(activeRfb.clipboardPayloads, ["echo hello"]);
+
+    const shot = await engine.captureScreenshotBlob();
+    assert.equal(shot.type, "image/png");
+
+    await engine.stop();
+    assert.equal(engine.state, "stopped");
+});

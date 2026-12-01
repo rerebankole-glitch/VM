@@ -1,0 +1,7 @@
+.git
+node_modules
+tests
+tools
+hf-space
+Unselected files
+*.log

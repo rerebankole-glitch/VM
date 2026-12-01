@@ -1,184 +1,146 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { VmEngine } from "../app/engine.js";
+import {
+    HARDWARE_PRESETS,
+    MEMORY_CHOICES_MB,
+    SNAPSHOT_MAX_RAM_MB,
+    VGA_CHOICES_MB,
+    VmEngine,
+    buildV86Options,
+    selectWasmPath,
+    supportsWasmMem64,
+    validateRelayUrl,
+} from "../app/engine.js";
 
-const config = { image: { url: "fixture.iso" }, device: "cdrom", memoryMB: 32, vgaMB: 4, bootOrder: 0, sound: false };
 class FakeV86 {
     static instances = [];
     constructor(options) {
         this.options = options;
         this.events = new Map();
         this.calls = [];
-        this.failSave = false;
-        this.failRestore = false;
+        this.keyboard = true;
+        this.mouse = true;
+        this.sharedFiles = new Map();
         FakeV86.instances.push(this);
     }
-    add_listener(name, callback) { this.events.set(name, callback); }
+    add_listener(name, fn) { this.events.set(name, fn); }
+    remove_listener(name) { this.events.delete(name); }
     emit(name, detail) { this.events.get(name)?.(detail); }
-    keyboard_set_enabled(value) { this.keyboard = value; }
-    mouse_set_enabled(value) { this.mouse = value; }
+    keyboard_set_enabled(v) { this.keyboard = v; }
+    mouse_set_enabled(v) { this.mouse = v; }
+    keyboard_send_scancodes(codes) { this.calls.push(["scancodes", codes.length]); }
+    async keyboard_send_text(text) {
+        assert.equal(this.keyboard, true, "keyboard must be temporarily enabled during sendText");
+        this.calls.push(["text", text]);
+    }
+    async create_file(file, data) { this.sharedFiles.set(file, data); }
+    async read_file(file) { return this.sharedFiles.get(file); }
     async run() { this.calls.push("run"); this.emit("emulator-started"); }
     async stop() { this.calls.push("stop"); this.emit("emulator-stopped"); }
-    async destroy() { this.calls.push("destroy"); this.emit("emulator-stopped"); }
-    async save_state() { this.calls.push("save"); if (this.failSave) throw new Error("save failed"); return new ArrayBuffer(16); }
-    async restore_state() { this.calls.push("restore"); if (this.failRestore) throw new Error("restore failed"); }
-    async keyboard_send_text(text) { assert.equal(this.keyboard, true); this.calls.push(`text:${text}`); }
-    keyboard_send_scancodes() {}
+    async destroy() { this.calls.push("destroy"); }
+    async save_state() { this.calls.push("save"); return new ArrayBuffer(32); }
+    async restore_state() { this.calls.push("restore"); }
 }
 
-async function fixture(run, options = {}) {
-    const previous = globalThis.window;
-    globalThis.window = { V86: FakeV86 };
+test("supportsWasmMem64 and selectWasmPath route up to 16 GB (16384 MB) to v86-mem64.wasm", () => {
+    assert.equal(typeof supportsWasmMem64(), "boolean");
+    assert.ok(MEMORY_CHOICES_MB.includes(16384), "16 GB Memory64 ceiling exposed");
+    assert.ok(VGA_CHOICES_MB.includes(256), "256 MB Bochs VBE SVGA ceiling exposed");
+    assert.equal(HARDWARE_PRESETS.overdrive.vgaMB, 256);
+    assert.equal(HARDWARE_PRESETS.extreme16.memoryMB, 16384);
+
+    assert.equal(selectWasmPath(2048, { mem64Supported: true }), "assets/v86/v86.wasm");
+    assert.equal(selectWasmPath(3072, { mem64Supported: false }), "assets/v86/v86.wasm");
+    assert.equal(selectWasmPath(4096, { mem64Supported: true }), "assets/v86/v86-mem64.wasm");
+    assert.equal(selectWasmPath(16384, { mem64Supported: true }), "assets/v86/v86-mem64.wasm");
+    assert.throws(() => selectWasmPath(4096, { mem64Supported: false }), /Memory64/);
+});
+
+test("buildV86Options suppresses empty floppy controller and wires Overdrive VirtIO/9P/Balloon/CPUID/Audio options", () => {
+    const opts = buildV86Options({
+        memoryMB: 4096,
+        vgaMB: 32,
+        acpi: true,
+        virtioGpu: true,
+        cpuMode: "performance",
+        netMode: "fetch",
+        nicType: "virtio",
+        disks: { cdrom: { url: "antiX.iso" } },
+    }, { mem64Supported: true });
+
+    assert.equal(opts.wasm_path, "assets/v86/v86-mem64.wasm");
+    assert.equal(opts.memory_size, 4096 * 1024 * 1024);
+    assert.equal(opts.vga_memory_size, 32 * 1024 * 1024);
+    assert.equal(opts.acpi, true);
+    assert.equal(opts.virtio_gpu, true);
+    assert.equal(opts.disable_jit, false);
+    assert.deepEqual(opts.fdc, { fda: { drive_type: 0 }, fdb: { drive_type: 0 } });
+    assert.deepEqual(opts.net_device, { type: "virtio", relay_url: "fetch" });
+
+    const maxOpts = buildV86Options({
+        memoryMB: 16384,
+        vgaMB: 256,
+        acpi: true,
+        virtioBalloon: true,
+        enable9p: true,
+        enableAudio: false,
+        cpuidLevel: 0x16,
+        netMode: "fetch",
+        nicType: "virtio",
+        mtu: 9000,
+    }, { mem64Supported: true });
+
+    assert.equal(maxOpts.memory_size, 16384 * 1024 * 1024);
+    assert.equal(maxOpts.vga_memory_size, 256 * 1024 * 1024);
+    assert.equal(maxOpts.virtio_balloon, true);
+    assert.deepEqual(maxOpts.filesystem, {});
+    assert.equal(maxOpts.disable_speaker, true);
+    assert.equal(maxOpts.cpuid_level, 0x16);
+    assert.deepEqual(maxOpts.net_device, { type: "virtio", relay_url: "fetch", mtu: 9000 });
+
+    assert.equal(validateRelayUrl("wisps://wisp.example.com/", "https:").ok, true);
+    assert.equal(validateRelayUrl("ws://insecure.example.com/", "https:").ok, false);
+});
+
+test("VmEngine isolates host input, exchanges 9P files, guards >3 GB snapshots, and flushes SSD", async () => {
     FakeV86.instances = [];
-    const statuses = [];
-    const engine = new VmEngine({ container: {}, hooks: { onState: (status) => statuses.push(status) }, ...options });
-    try { await run({ engine, statuses }); }
-    finally { await engine.destroy(); if (previous === undefined) delete globalThis.window; else globalThis.window = previous; }
-}
+    let flushed = 0;
+    const engine = new VmEngine({ V86Ctor: FakeV86 });
 
-async function boot(engine, extra = {}) {
-    const pending = engine.boot({ ...config, ...extra });
-    const instance = FakeV86.instances.at(-1);
-    instance.emit("emulator-ready");
-    await pending;
-    return instance;
-}
-
-test("boot is readiness-bounded, starts explicitly and never captures input automatically", async () => {
-    await fixture(async ({ engine, statuses }) => {
-        let settled = false;
-        const pending = engine.boot(config).then(() => { settled = true; });
-        const instance = FakeV86.instances[0];
-        await Promise.resolve();
-        assert.equal(settled, false);
-        assert.equal(instance.options.autostart, false, "a late load must not start an orphan CPU");
-        assert.equal(instance.keyboard, false);
-        assert.equal(instance.mouse, false);
-        instance.emit("emulator-ready");
-        await pending;
-        assert.equal(engine.isRunning, true);
-        assert.deepEqual(instance.calls, ["run"]);
-        assert.deepEqual(statuses, ["loading", "ready", "running"]);
+    const startPromise = engine.start({
+        memoryMB: 2048,
+        vgaMB: 128,
+        enable9p: true,
+        managedBuffers: { hda: { async flush() { flushed++; } } },
     });
-});
+    await new Promise((r) => setTimeout(r, 0));
+    const inst = FakeV86.instances[0];
+    assert.equal(inst.keyboard, false);
+    assert.equal(inst.mouse, false);
+    inst.emit("emulator-ready");
+    await startPromise;
+    assert.equal(engine.isRunning, true);
+    assert.equal(engine.canSnapshot, true);
 
-test("a restoring boot stays stopped until explicitly resumed", async () => {
-    await fixture(async ({ engine }) => {
-        const instance = await boot(engine, { autostart: false });
-        assert.equal(engine.state, "ready");
-        assert.deepEqual(instance.calls, []);
-        await engine.restoreState(new ArrayBuffer(16));
-        assert.deepEqual(instance.calls, ["restore"]);
-        await engine.run();
-        assert.equal(engine.isRunning, true);
-    });
-});
+    await engine.createSharedFile("note.txt", new Uint8Array([65, 66, 67]));
+    assert.deepEqual(await engine.readSharedFile("/note.txt"), new Uint8Array([65, 66, 67]));
 
-test("download errors settle initialization instead of leaving Boot permanently busy", async () => {
-    await fixture(async ({ engine }) => {
-        const pending = engine.boot(config);
-        FakeV86.instances[0].emit("download-error", { file_name: "fixture.iso" });
-        await assert.rejects(pending, /Could not load fixture.iso/);
-        assert.equal(engine.state, "error");
-    });
-});
+    await engine.sendText("quiet\t\r\n");
+    assert.equal(engine.keyboardEnabled, false);
+    assert.equal(inst.keyboard, false);
+    assert.deepEqual(inst.calls.at(-1), ["text", "quiet    \n"]);
 
-test("an initialization timeout is not an unbounded wait", async () => {
-    await fixture(async ({ engine }) => {
-        await assert.rejects(engine.boot(config), /initialize in time/);
-        assert.equal(engine.state, "error");
-    }, { startupTimeoutMs: 10 });
-});
+    inst.calls = [];
+    const buf = await engine.saveState();
+    assert.equal(buf.byteLength, 32);
+    assert.ok(flushed >= 1);
+    assert.deepEqual(inst.calls, ["stop", "save", "run"]);
 
-test("destroy cancels a pending boot and stale events cannot affect another machine", async () => {
-    await fixture(async ({ engine, statuses }) => {
-        const pending = engine.boot(config);
-        const rejected = assert.rejects(pending, /cancelled/);
-        const old = FakeV86.instances[0];
-        await engine.destroy();
-        await rejected;
-        const current = await boot(engine);
-        const before = [...statuses];
-        old.emit("emulator-ready");
-        old.emit("emulator-stopped");
-        old.emit("download-error", { file_name: "old.iso" });
-        assert.deepEqual(statuses, before);
-        assert.equal(engine.v86, current);
-        assert.equal(engine.isRunning, true);
-    });
-});
+    // Verify >3072 MB Overdrive guard explains snapshot ceiling cleanly
+    engine.activeMemoryMB = SNAPSHOT_MAX_RAM_MB + 1024;
+    assert.equal(engine.canSnapshot, false);
+    await assert.rejects(() => engine.saveState(), /3072 MB/);
 
-test("saving and restoring running CPUs pause before the snapshot and resume afterwards", async () => {
-    await fixture(async ({ engine }) => {
-        const instance = await boot(engine);
-        instance.calls = [];
-        const buffer = await engine.saveState();
-        assert.equal(buffer.byteLength, 16);
-        assert.deepEqual(instance.calls, ["stop", "save", "run"]);
-        instance.calls = [];
-        await engine.restoreState(buffer);
-        assert.deepEqual(instance.calls, ["stop", "restore", "run"]);
-    });
-});
-
-test("failed snapshots resume a previously running CPU but preserve an already paused one", async () => {
-    await fixture(async ({ engine }) => {
-        const instance = await boot(engine);
-        instance.failSave = true;
-        instance.calls = [];
-        await assert.rejects(engine.saveState(), /save failed/);
-        assert.deepEqual(instance.calls, ["stop", "save", "run"]);
-        instance.failRestore = true;
-        instance.calls = [];
-        await assert.rejects(engine.restoreState(new ArrayBuffer(16)), /restore failed/);
-        assert.deepEqual(instance.calls, ["stop", "restore", "run"]);
-        await engine.pause();
-        instance.failSave = false;
-        instance.calls = [];
-        await engine.saveState();
-        assert.deepEqual(instance.calls, ["save"]);
-        assert.equal(engine.state, "paused");
-    });
-});
-
-test("pointer lock uses the supplied viewport and handles raw-movement rejection", async () => {
-    await fixture(async ({ engine }) => {
-        const calls = [];
-        await engine.lockMouse({ async requestPointerLock(options) { calls.push(options); if (options) throw new Error("not supported"); } });
-        assert.deepEqual(calls, [{ unadjustedMovement: true }, undefined]);
-        await assert.rejects(engine.lockMouse({}), /not supported/);
-    });
-});
-
-
-test("reviewed text works with host input disabled and does not leave the adapter capturing", async () => {
-    await fixture(async ({ engine }) => {
-        const instance = await boot(engine);
-        instance.calls = [];
-        await engine.sendText("A\r\n\t");
-        assert.deepEqual(instance.calls, ["text:A", "text:\n", "text: ", "text: ", "text: ", "text: "]);
-        assert.equal(engine.keyboardEnabled, false);
-        assert.equal(instance.keyboard, false);
-        await assert.rejects(engine.sendText("not ASCII: café"), /US-ASCII/);
-        await assert.rejects(engine.sendText("a".repeat(5001)), /5,000/);
-        engine.setKeyboardEnabled(true);
-        await engine.sendText("a");
-        assert.equal(engine.keyboardEnabled, true, "preserve already focused guest input");
-        await engine.pause();
-        await assert.rejects(engine.sendText("a"), /Resume/);
-    });
-});
-
-
-test("demand-loaded Linux boots its kernel from the 9p filesystem, not a fake ISO descriptor", async () => {
-    await fixture(async ({ engine }) => {
-        const filesystem = { baseurl: "assets/guest/rootfs/", basefs: { url: "assets/guest/fs.json" } };
-        const instance = await boot(engine, { image: undefined, device: "filesystem", filesystem, cmdline: "root=host9p" });
-        assert.deepEqual(instance.options.filesystem, filesystem);
-        assert.equal(instance.options.bzimage_initrd_from_filesystem, true);
-        assert.equal(instance.options.cmdline, "root=host9p");
-        assert.equal(instance.options.cdrom, undefined);
-        assert.equal(instance.options.hda, undefined);
-        assert.equal(engine.isRunning, true);
-    });
+    await engine.stop();
+    assert.equal(engine.state, "stopped");
 });

@@ -1,120 +1,68 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
-
-import { CATALOG, UNSUPPORTED, getEntry, groupedCatalog } from "../app/catalog.js";
+import { fileURLToPath } from "node:url";
+import {
+    ANTIX_BOOT_PRESETS,
+    ANTIX_EDITIONS,
+    CATALOG,
+    COMPATIBLE_OS_MATRIX,
+    DEFAULT_EDITION_ID,
+    HARDWARE_CEILINGS,
+    getDefaultEntry,
+    getEntry,
+} from "../app/catalog.js";
+import { DISK_CHOICES_GB, MEMORY_CHOICES_MB, VGA_CHOICES_MB } from "../app/engine.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("every catalogue entry is complete and unique", () => {
+test("catalog includes dedicated antiX Linux editions and custom bare-metal ApexOS 64", () => {
+    assert.ok(ANTIX_EDITIONS.length >= 4, "expected >=4 antiX Linux editions");
+    assert.ok(CATALOG.length >= 5, "expected antiX editions + ApexOS 64");
+
     const ids = new Set();
     for (const entry of CATALOG) {
-        assert.ok(entry.id, "entry without id");
         assert.ok(!ids.has(entry.id), `duplicate id ${entry.id}`);
         ids.add(entry.id);
 
-        for (const field of ["name", "version", "family", "desktop", "arch", "status", "summary"]) {
-            assert.equal(typeof entry[field], "string", `${entry.id}.${field} should be a string`);
-            assert.ok(entry[field].length > 0, `${entry.id}.${field} is empty`);
+        assert.ok(["i386", "x86_64"].includes(entry.arch), `${entry.id} has invalid arch ${entry.arch}`);
+        assert.ok(MEMORY_CHOICES_MB.includes(entry.ramMB), `${entry.id} ramMB ${entry.ramMB} not in MEMORY_CHOICES_MB`);
+        assert.ok(VGA_CHOICES_MB.includes(entry.vgaMB), `${entry.id} vgaMB ${entry.vgaMB} not in VGA_CHOICES_MB`);
+        assert.ok(DISK_CHOICES_GB.includes(entry.diskGB), `${entry.id} diskGB ${entry.diskGB} not in DISK_CHOICES_GB`);
+        assert.equal(entry.acpi, true, `${entry.id} should enable ACPI by default`);
+
+        if (entry.kind === "antix") {
+            assert.ok(entry.id.startsWith("antix-"), `non-antiX id found: ${entry.id}`);
+            assert.match(entry.name, /^antiX\b/, `non-antiX name found: ${entry.name}`);
+            assert.ok(entry.relayMirrors.length > 0, `${entry.id} must configure HTTPS relay mirrors`);
+            assert.ok(entry.links.length > 0, `${entry.id} must provide official download links`);
+        } else if (entry.kind === "custom-os") {
+            assert.equal(entry.id, "apex-os-64");
+            const binPath = path.join(ROOT, entry.localBzImageUrl);
+            assert.ok(fs.existsSync(binPath), `missing compiled ApexOS 64 binary at ${entry.localBzImageUrl}`);
+            const bin = fs.readFileSync(binPath);
+            assert.equal(bin.toString("ascii", 0x202, 0x206), "HdrS", "ApexOS 64 binary must have Linux bzImage HdrS header");
         }
-
-        assert.ok(["instant", "works", "tricky"].includes(entry.status), `${entry.id} has an odd status`);
-        assert.ok(Number.isFinite(entry.ramMB) && entry.ramMB >= 16, `${entry.id} needs a sane ramMB`);
-        assert.ok([16, 32, 64, 128, 256, 512, 1024, 2048].includes(entry.ramMB), `${entry.id} ramMB must be a v86 memory size`);
-        assert.ok(Array.isArray(entry.notes), `${entry.id}.notes should be a list`);
     }
 });
 
-test("the three requested distributions are present with a 32-bit release", () => {
-    for (const needle of ["mx", "lubuntu", "mint"]) {
-        const entry = CATALOG.find((item) => item.id.includes(needle));
-        assert.ok(entry, `no catalogue entry for ${needle}`);
-        assert.equal(entry.arch, "i386", `${needle} must be a 32-bit release`);
-        assert.ok(entry.links.some((link) => link.url.includes(".iso") || link.kind === "page"), `${needle} needs a download link`);
-    }
+test("both 32-bit i386 and 64-bit x86_64 antiX editions plus OS compatibility matrix are available", () => {
+    assert.ok(ANTIX_EDITIONS.some((e) => e.arch === "i386"), "missing 32-bit antiX edition");
+    assert.ok(ANTIX_EDITIONS.some((e) => e.arch === "x86_64"), "missing 64-bit antiX edition");
+    const def = getDefaultEntry();
+    assert.equal(def.id, DEFAULT_EDITION_ID);
+    assert.ok(def.streamUrls.length > 0, "default antiX edition should support direct CORS streaming");
+    assert.equal(getEntry("non-existent"), null);
+
+    assert.ok(COMPATIBLE_OS_MATRIX.length >= 5, "expected complete OS compatibility matrix");
+    assert.ok(HARDWARE_CEILINGS.length >= 5, "expected verified v86_64 hardware ceiling breakdown");
 });
 
-test("instant entries ship an image that really exists on disk", () => {
-    const instant = CATALOG.filter((entry) => entry.status === "instant");
-    assert.ok(instant.length >= 3, "expected at least three built-in systems");
-
-    for (const entry of instant) {
-        assert.ok(entry.bundled?.path, `${entry.id} has no bundled path`);
-        const file = path.join(ROOT, entry.bundled.path);
-        assert.ok(fs.existsSync(file), `missing ${entry.bundled.path}`);
-        if (entry.filesystem) {
-            const manifest = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8"));
-            assert.equal(manifest.compressedBytes, entry.sizeBytes, "catalogue size should describe the compressed Linux payload");
-        } else {
-            assert.equal(fs.statSync(file).size, entry.sizeBytes, `${entry.id}: recorded size does not match the file`);
-        }
-        assert.equal(entry.bundled.fileName, entry.bundled.path.split("/").pop());
-        assert.ok(["cdrom", "fda", "hda", "filesystem"].includes(entry.device), `${entry.id} has an unsupported device`);
+test("antiX boot cheatcode presets are US-ASCII and non-empty", () => {
+    assert.ok(ANTIX_BOOT_PRESETS.length >= 3);
+    for (const preset of ANTIX_BOOT_PRESETS) {
+        assert.ok(preset.id && preset.label && preset.params.trim());
+        assert.doesNotMatch(preset.params, /[^\x20-\x7e]/);
     }
-});
-
-test("non-bundled entries link to downloadable images", () => {
-    for (const entry of CATALOG.filter((item) => item.status !== "instant")) {
-        assert.ok(entry.links.length > 0, `${entry.id} has no links`);
-        for (const link of entry.links) {
-            assert.match(link.url, /^https?:\/\//, `${entry.id}: ${link.url} is not a web link`);
-            assert.ok(["direct", "page"].includes(link.kind), `${entry.id}: link kind should be direct or page`);
-        }
-        // Entries whose file names rotate (Debian point releases, Tiny Core
-        // versions, Alpine builds) may link to a download page or folder listing
-        // instead of a single file — but then it must be a download location.
-        const direct = entry.links.some((link) => link.kind === "direct");
-        const listing = entry.links.some(
-            (link) => link.url.endsWith("/") || /download/i.test(link.url),
-        );
-        assert.ok(direct || listing, `${entry.id} needs a direct file, a folder listing or a download page`);
-        assert.ok(entry.sizeBytes > 1024, `${entry.id} needs a plausible size`);
-    }
-
-    // The three distributions this project exists for must be one click away.
-    for (const needle of ["mx", "lubuntu", "mint"]) {
-        const entry = CATALOG.find((item) => item.id.includes(needle));
-        assert.ok(
-            entry.links.some((link) => link.kind === "direct" && /\.iso(\/download)?$/.test(link.url)),
-            `${needle} should link straight at its .iso file`,
-        );
-    }
-});
-
-test("64-bit releases are listed as blocked, never as bootable", () => {
-    assert.ok(UNSUPPORTED.length >= 3);
-    for (const item of UNSUPPORTED) {
-        assert.equal(item.status, "blocked");
-        assert.ok(item.reason.length > 20, `${item.id} needs an explanation`);
-        assert.ok(!CATALOG.some((entry) => entry.id === item.id), `${item.id} must not also be bootable`);
-    }
-    // The heart of the whole project: nothing bootable may claim to be 64-bit.
-    for (const entry of CATALOG) {
-        assert.ok(!/x86_64|amd64|x64/.test(entry.arch), `${entry.id} claims a 64-bit architecture`);
-    }
-});
-
-test("catalogue lookups and grouping behave", () => {
-    assert.equal(getEntry("tiny-linux")?.id, "tiny-linux");
-    assert.equal(getEntry("does-not-exist"), null);
-    const groups = groupedCatalog();
-    assert.equal(groups.instant.length + groups.bootable.length, CATALOG.length);
-    assert.ok(groups.bootable.every((entry) => entry.status !== "instant"));
-});
-
-
-test("the featured Linux really has a graphical browser and the full-browser candidate stays honest", () => {
-    const builtIn = getEntry("alpine-browser");
-    assert.equal(builtIn.family, "Linux");
-    assert.equal(builtIn.browser, "Dillo");
-    assert.ok(builtIn.filesystem);
-    assert.ok(builtIn.notes.some((note) => /not JavaScript/.test(note)));
-    assert.ok(builtIn.notes.some((note) => /Internet is off/.test(note)));
-    const full = getEntry("antix-26.1-386");
-    assert.equal(full.browser, "Firefox ESR");
-    assert.equal(full.status, "tricky");
-    assert.match(full.summary, /not boot-verified/);
-    assert.ok(full.links.some((link) => /antix-26-1-released/.test(link.url)));
 });

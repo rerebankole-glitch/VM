@@ -1,261 +1,401 @@
 /**
- * Disk images stay either on the host, in RAM, or in a user-picked file.
- * Remote streaming must be proven with an actual, correctly sized HTTP 206;
- * an Accept-Ranges header alone is not enough.
+ * antiX ISO source probing, automatic mirror/relay selection, session-level
+ * stream memoization, and loadable block-device construction.
  */
 
-export const RAM_LIMIT_BYTES = 512 * 1024 * 1024;
-export const PROBE_TIMEOUT_MS = 12_000;
+import { fileNameFromUrl } from "./util.js";
+import {
+    ChunkedFileBuffer,
+    ChunkedStreamBuffer,
+    buildRangeRequest,
+    isRelayRangeUrl,
+    stripRangeQuery,
+} from "./storage.js";
+
+export const INLINE_FILE_LIMIT = 32 * 1024 * 1024;          // 32 MB inline ArrayBuffer cutoff
+export const DOWNLOAD_FALLBACK_LIMIT = 256 * 1024 * 1024;   // 256 MB full-download fallback cutoff
+const PROBE_RANGE_BYTES = 64;                               // Multi-byte probe catches 1-byte CDN/proxy truncation
+
+/** Session-level cache of verified edition streams so warm boots & pre-warmers skip redundant probes. */
+const editionStreamMemo = new Map();
 
 /**
- * @typedef {object} DiskSource
- * @property {"bundled"|"filesystem"|"file"|"url"} kind
- * @property {string} label
- * @property {number} sizeBytes
- * @property {string} device "cdrom" | "fda" | "hda"
- * @property {File} [file]
- * @property {string} [url]
- * @property {boolean} [acceptRanges]
- * @property {boolean} [streamOnly]
+ * Validate a remote ISO URL before probing.
  */
-
-export function bundledSource(entry) {
-    if (entry.filesystem) {
-        return {
-            kind: "filesystem", label: `${entry.name} + ${entry.browser}`, sizeBytes: entry.sizeBytes,
-            device: "filesystem", url: entry.bundled.path, bundledPath: entry.bundled.path,
-            filesystem: { baseurl: entry.filesystem.baseurl, basefs: { url: entry.bundled.path } },
-            cmdline: entry.filesystem.cmdline,
-        };
-    }
-    return {
-        kind: "bundled",
-        label: entry.bundled.path.split("/").pop(),
-        sizeBytes: entry.sizeBytes,
-        device: entry.device || "cdrom",
-        url: entry.bundled.path,
-        bundledPath: entry.bundled.path,
-    };
-}
-
-/** Only a verified range response with a known size can be streamed. */
-export function canStream(source) {
-    const size = source?.sizeBytes ?? source?.size;
-    return Boolean(source?.acceptRanges && Number.isSafeInteger(size) && size > 1);
-}
-
-/**
- * Inspect a URL without downloading the image. A server which ignores Range
- * has its response body cancelled immediately. HEAD is informational only.
- */
-export async function probeUrl(url, { signal, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
-    const result = { ok: false, acceptRanges: false, cors: false, notes: [] };
+export function validateRemoteUrl(
+    raw,
+    pageProtocol = globalThis.location?.protocol || globalThis.window?.location?.protocol || "http:",
+) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return { ok: false, reason: "Enter an antiX ISO URL (`https://…`)." };
     let parsed;
     try {
-        const base = typeof location !== "undefined" ? location.href : "http://localhost/";
-        parsed = new URL(url, base);
+        const base = globalThis.location?.href || globalThis.window?.location?.href || "http://localhost/";
+        parsed = new URL(trimmed, base);
     } catch {
-        return { ...result, error: "That is not a valid URL." };
+        return { ok: false, reason: "Malformed URL — expected an `https://` address." };
     }
-    if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) {
-        return { ...result, error: "Use an http:// or https:// URL without embedded credentials." };
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { ok: false, reason: `Unsupported protocol "${parsed.protocol}". Only http:// and https:// are supported.` };
     }
-    if (typeof location !== "undefined" && location.protocol === "https:" && parsed.protocol === "http:") {
-        return { ...result, error: "This page uses HTTPS, so the image must use HTTPS too (mixed content is blocked)." };
+    if (pageProtocol === "https:" && parsed.protocol === "http:") {
+        return {
+            ok: false,
+            reason: "Blocked mixed content: an HTTPS page cannot stream an `http://` ISO. Switch to `https://` or load a local `.iso` file.",
+        };
     }
+    return { ok: true, url: parsed.href };
+}
 
-    const controller = new AbortController();
-    let timedOut = false;
-    const abort = () => controller.abort();
-    signal?.addEventListener("abort", abort, { once: true });
-    if (signal?.aborted) abort();
-    const timer = setTimeout(() => { timedOut = true; abort(); }, timeoutMs);
-
-    const inspect = async (response, ranged) => {
-        result.cors = true;
-        result.contentType = response.headers.get("content-type") || undefined;
-        if (!response.ok) {
-            await response.body?.cancel?.().catch(() => {});
-            return { ...result, error: `The image host answered HTTP ${response.status}.` };
-        }
-        if (/(?:text\/|application\/(?:json|xhtml\+xml))/i.test(result.contentType || "")) {
-            await response.body?.cancel?.().catch(() => {});
-            return { ...result, error: "This link returns a web page, not a disk image. Use a direct .iso / .img link." };
-        }
-        const range = /^bytes 0-1\/(\d+)$/.exec(response.headers.get("content-range") || "");
-        const total = range ? Number(range[1]) : 0;
-        const encoding = response.headers.get("content-encoding");
-        const lengthHeader = response.headers.get("content-length");
-        let valid = Boolean(ranged && response.status === 206 && Number.isSafeInteger(total) && total > 1
-            && (!encoding || encoding.toLowerCase() === "identity") && (lengthHeader === null || Number(lengthHeader) === 2));
-        if (valid && response.body) {
-            // Verify even a chunked 206 actually contains two bytes. Never read
-            // a 200 body; stop immediately if a lying 206 exceeds the probe.
-            const reader = response.body.getReader();
-            let bytes = 0, done = false;
-            try {
-                while (!done && bytes <= 2) {
-                    const chunk = await reader.read();
-                    done = chunk.done;
-                    bytes += chunk.value?.byteLength || 0;
-                }
-                valid = done && bytes === 2;
-            } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-        } else {
-            valid = false;
-        }
-        await response.body?.cancel?.().catch(() => {});
-        result.acceptRanges = valid;
-        if (valid) result.size = total;
-        else if (response.status === 200) {
-            const length = Number(lengthHeader);
-            result.size = Number.isSafeInteger(length) && length > 0 ? length : undefined;
-        }
-        if (!valid) result.notes.push("HTTP Range streaming was not verified. Streaming-only mode will refuse this image, not download the entire ISO.");
-        if (!result.size) result.notes.push("The image size is unknown. The host must expose Content-Range for streaming.");
-        result.ok = true;
-        return result;
+function parseContentRange(header) {
+    if (!header) return null;
+    const match = /bytes\s+(\d+)-(\d+)\/(\d+|\*)/i.exec(header);
+    if (!match) return null;
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    const total = match[3] === "*" ? null : Number(match[3]);
+    return {
+        start: Number.isFinite(start) ? start : null,
+        end: Number.isFinite(end) ? end : null,
+        total: Number.isFinite(total) && total > 0 ? total : null,
     };
+}
+
+function bindFetch(fetchImpl) {
+    const fn = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
+    return (...args) => fn(...args);
+}
+
+/**
+ * Probe a URL for CORS + multi-byte HTTP 206 (or immutable Edge Chunk HTTP 200) streaming support.
+ */
+export async function probeRemoteUrl(url, { fetchImpl = globalThis.fetch, signal, timeoutMs = 9000 } = {}) {
+    const doFetch = bindFetch(fetchImpl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener?.("abort", onAbort, { once: true });
 
     try {
-        try {
-            const response = await fetch(parsed.href, {
-                headers: { Range: "bytes=0-1" }, mode: "cors", cache: "no-store", signal: controller.signal,
-            });
-            return await inspect(response, true);
-        } catch (error) {
-            if (controller.signal.aborted) throw error;
-            const head = await fetch(parsed.href, { method: "HEAD", mode: "cors", cache: "no-store", signal: controller.signal });
-            return await inspect(head, false);
+        const probeEnd = PROBE_RANGE_BYTES - 1;
+        const reqSpec = buildRangeRequest(url, 0, probeEnd);
+        const fetchInit = {
+            method: "GET",
+            cache: reqSpec.cache,
+            mode: "cors",
+            redirect: "follow",
+            signal: controller.signal,
+        };
+        if (Object.keys(reqSpec.headers).length > 0) {
+            fetchInit.headers = reqSpec.headers;
         }
-    } catch {
-        if (controller.signal.aborted) {
-            return { ...result, error: timedOut ? "The image host took too long to respond. Try another host." : "Link check cancelled." };
+        const rangeRes = await doFetch(reqSpec.url, fetchInit);
+
+        const resolvedUrl = stripRangeQuery(rangeRes.url || url);
+        const isoSizeHeader = Number(rangeRes.headers?.get?.("x-iso-size"));
+        const isEdgeChunkOk = reqSpec.acceptStatus200
+            && rangeRes.status === 200
+            && Number.isFinite(isoSizeHeader)
+            && isoSizeHeader > 0;
+
+        if (rangeRes.status === 206 || isEdgeChunkOk) {
+            const parsedRange = parseContentRange(rangeRes.headers?.get?.("content-range"));
+            const probeBytes = new Uint8Array(await rangeRes.arrayBuffer());
+            let size = parsedRange?.total || (isEdgeChunkOk ? isoSizeHeader : null);
+            if (!size) {
+                try {
+                    const head = await doFetch(resolvedUrl, {
+                        method: "HEAD",
+                        cache: "no-store",
+                        mode: "cors",
+                        signal: controller.signal,
+                    });
+                    const len = Number(head.headers.get("content-length"));
+                    if (Number.isFinite(len) && len > 0) size = len;
+                } catch {
+                    /* Content-Range / X-Iso-Size remains authoritative */
+                }
+            }
+            if (!size) {
+                return {
+                    ok: false,
+                    status: rangeRes.status,
+                    reason: "Server returned partial content without exposing total byte length (`Access-Control-Expose-Headers: Content-Range`).",
+                };
+            }
+            const expectedProbeBytes = Math.min(PROBE_RANGE_BYTES, size);
+            if (probeBytes.byteLength !== expectedProbeBytes) {
+                return {
+                    ok: false,
+                    status: rangeRes.status,
+                    reason: `Incomplete probe byte range from mirror: expected ${expectedProbeBytes} B, received ${probeBytes.byteLength} B.`,
+                };
+            }
+            return { ok: true, url: resolvedUrl, size, mode: "range", status: 206 };
         }
+
+        const fullLen = Number(rangeRes.headers.get("content-length"));
+        await rangeRes.body?.cancel?.().catch(() => {});
+
+        if (rangeRes.ok) {
+            return {
+                ok: true,
+                url: resolvedUrl,
+                size: Number.isFinite(fullLen) && fullLen > 0 ? fullLen : null,
+                mode: "download",
+                status: rangeRes.status,
+                reason: `Server ignored \`Range: bytes=0-${probeEnd}\` (returned HTTP 200 instead of 206).`,
+            };
+        }
+
         return {
-            ...result,
-            error: "The browser cannot read this image host (network or CORS restrictions). " +
-                "Use a CORS + Range-enabled host, or the optional server image relay. No ISO was saved to your disk.",
+            ok: false,
+            status: rangeRes.status,
+            reason: `Mirror responded with HTTP ${rangeRes.status}${rangeRes.statusText ? ` (${rangeRes.statusText})` : ""}.`,
+        };
+    } catch (error) {
+        const message = String(error?.message || error || "");
+        const aborted = error?.name === "AbortError";
+        const corsLikely = error instanceof TypeError || /failed to fetch|networkerror|load failed|cors/i.test(message);
+        return {
+            ok: false,
+            reason: aborted
+                ? "Mirror probe timed out."
+                : corsLikely
+                    ? "Mirror blocked cross-origin browser reads (missing `Access-Control-Allow-Origin`) or could not be reached."
+                    : `Could not reach URL: ${message}`,
         };
     } finally {
         clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
+        signal?.removeEventListener?.("abort", onAbort);
     }
-}
-
-/** An explicit full download is bounded, including when Content-Length is missing. */
-export async function fetchToArrayBuffer(url, onProgress, { maxBytes = RAM_LIMIT_BYTES } = {}) {
-    const response = await fetch(url, { mode: "cors", cache: "no-store" });
-    if (!response.ok) {
-        await response.body?.cancel?.().catch(() => {});
-        throw new Error(`Download failed: HTTP ${response.status}`);
-    }
-    const totalHeader = Number(response.headers.get("content-length"));
-    const total = Number.isSafeInteger(totalHeader) && totalHeader > 0 ? totalHeader : 0;
-    const tooLarge = () => new Error("This image is too large to download into RAM. Use verified HTTP Range streaming instead.");
-    if (total > maxBytes) {
-        await response.body?.cancel?.().catch(() => {});
-        throw tooLarge();
-    }
-    if (!response.body) {
-        const buffer = await response.arrayBuffer();
-        if (buffer.byteLength > maxBytes) throw tooLarge();
-        onProgress?.(buffer.byteLength, buffer.byteLength);
-        return buffer;
-    }
-
-    const reader = response.body.getReader();
-    const chunks = [];
-    let loaded = 0;
-    try {
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            loaded += value.byteLength;
-            if (loaded > maxBytes) {
-                await reader.cancel();
-                throw tooLarge();
-            }
-            chunks.push(value);
-            onProgress?.(loaded, total || loaded);
-        }
-    } finally {
-        reader.releaseLock();
-    }
-    const out = new Uint8Array(loaded);
-    let offset = 0;
-    for (const chunk of chunks) {
-        out.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    return out.buffer;
-}
-
-export function readFileToArrayBuffer(file, onProgress) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onprogress = (event) => onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size);
-        reader.onload = () => {
-            onProgress?.(file.size, file.size);
-            resolve(reader.result);
-        };
-        reader.onerror = () => reject(reader.error || new Error("Could not read that file."));
-        reader.readAsArrayBuffer(file);
-    });
 }
 
 /**
- * @param {DiskSource} source
- * @param {{mode?: string, streamOnly?: boolean, onProgress?: Function}} options
+ * Automatically locate the fastest byte-range / Edge-CDN chunk stream for an antiX edition.
  */
-export async function resolveImage(source, options = {}) {
-    const { mode = "auto", onProgress, streamOnly = source?.streamOnly || false } = options;
-    const size = source.sizeBytes || 0;
-    if (source.kind === "filesystem") {
-        return {
-            filesystem: source.filesystem, cmdline: source.cmdline,
-            strategy: "Linux filesystem loaded on demand · no ISO to save", sizeBytes: size,
-        };
+export async function resolveEditionStream(entry, {
+    fetchImpl = globalThis.fetch,
+    signal,
+    preferDirect = false,
+    useMemo = false,
+} = {}) {
+    const memoKey = `${entry?.id || ""}|${preferDirect}|${(entry?.streamUrls || []).join(",")}`;
+    if (useMemo && editionStreamMemo.has(memoKey)) {
+        return editionStreamMemo.get(memoKey);
     }
-    if (source.kind === "bundled") {
-        return { image: { url: source.url }, strategy: "small bundled image from this site", sizeBytes: size };
+
+    const doFetch = bindFetch(fetchImpl);
+    const directCandidates = (entry?.streamUrls || [])
+        .map((url) => ({ url, via: "direct" }))
+        .filter((c) => validateRemoteUrl(c.url).ok);
+    const localRelay = { url: `api/images/stream/${entry.id}`, via: "relay" };
+
+    const primaryWave = preferDirect
+        ? (directCandidates.length ? [directCandidates[0]] : [localRelay])
+        : (directCandidates.length ? [localRelay, directCandidates[0]] : [localRelay]);
+
+    const raceController = new AbortController();
+    const onParentAbort = () => raceController.abort();
+    signal?.addEventListener?.("abort", onParentAbort, { once: true });
+
+    let lastReason = "No streaming mirror available for this edition.";
+
+    const allDirectUrls = directCandidates.map((c) => validateRemoteUrl(c.url)).filter((c) => c.ok).map((c) => c.url);
+
+    try {
+        const winner = await Promise.any(primaryWave.map(async (candidate) => {
+            const check = validateRemoteUrl(candidate.url);
+            if (!check.ok) throw new Error(check.reason);
+            const probe = await probeRemoteUrl(check.url, {
+                fetchImpl: doFetch,
+                signal: raceController.signal,
+                timeoutMs: candidate.via === "relay" ? 1800 : 10000,
+            });
+            if (probe.ok && probe.mode === "range" && probe.size > 0) {
+                return {
+                    ok: true,
+                    url: probe.url,
+                    size: probe.size,
+                    via: candidate.via,
+                    fallbackUrls: allDirectUrls.filter((u) => u !== probe.url),
+                };
+            }
+            throw new Error(probe.reason || "Mirror did not return HTTP 206 byte ranges.");
+        }));
+        raceController.abort();
+        if (useMemo) editionStreamMemo.set(memoKey, winner);
+        return winner;
+    } catch (aggregateErr) {
+        const errors = aggregateErr?.errors || [];
+        const meaningful = errors.map((e) => e?.message).find((m) => m && !/timed out/i.test(m))
+            || errors[0]?.message;
+        if (meaningful) lastReason = meaningful;
+    } finally {
+        signal?.removeEventListener?.("abort", onParentAbort);
     }
-    if (source.kind === "url") {
-        // Local-file RAM settings must never accidentally force a remote ISO download.
-        if (canStream(source) && (streamOnly || (mode !== "download" && mode !== "ram"))) {
-            return {
-                image: { url: source.url, size, async: true },
-                strategy: "HTTP Range streaming · no ISO file to save",
-                sizeBytes: size,
+
+    const fallbacks = preferDirect
+        ? [...directCandidates.slice(1), localRelay]
+        : directCandidates.slice(1);
+
+    for (const candidate of fallbacks) {
+        const check = validateRemoteUrl(candidate.url);
+        if (!check.ok) continue;
+        const probe = await probeRemoteUrl(check.url, { fetchImpl: doFetch, signal, timeoutMs: 10000 });
+        if (probe.ok && probe.mode === "range" && probe.size > 0) {
+            const resolved = {
+                ok: true,
+                url: probe.url,
+                size: probe.size,
+                via: candidate.via,
+                fallbackUrls: allDirectUrls.filter((u) => u !== probe.url),
             };
+            if (useMemo) editionStreamMemo.set(memoKey, resolved);
+            return resolved;
         }
-        if (streamOnly || mode === "stream") {
-            throw new Error("Streaming-only mode is on, but this host did not prove HTTP Range support and the image size. " +
-                "Choose a streaming host or server relay. The full ISO will not be downloaded.");
-        }
-        if (size > RAM_LIMIT_BYTES) {
-            throw new Error("This ISO is too large for a full RAM download. Use HTTP Range streaming; no multi-GB download was started.");
-        }
-        const buffer = await fetchToArrayBuffer(source.url, (loaded, total) => onProgress?.(loaded, total, source.label));
-        return { image: { buffer }, strategy: "downloaded into memory (no Range support)", sizeBytes: buffer.byteLength };
+        if (probe.reason) lastReason = probe.reason;
     }
-    if (source.kind === "file" && source.file) {
-        const file = source.file;
-        if (mode === "stream" || (mode === "auto" && file.size > RAM_LIMIT_BYTES)) {
-            return {
-                image: { buffer: file, async: true }, strategy: `streamed from disk as the guest reads it (${file.name})`, sizeBytes: file.size,
-            };
-        }
-        const buffer = await readFileToArrayBuffer(file, (loaded, total) => onProgress?.(loaded, total, file.name));
-        return { image: { buffer }, strategy: `loaded into memory (${file.name})`, sizeBytes: buffer.byteLength };
-    }
-    throw new Error("No disk image selected.");
+
+    return {
+        ok: false,
+        reason: `${lastReason} Attach a local antiX \`.iso\` file or configure a custom HTTPS ISO URL.`,
+    };
 }
 
-export function describeSource(source) {
-    if (!source) return "Nothing selected";
-    if (source.kind === "filesystem") return `On-demand Linux desktop · ${source.label}`;
-    if (source.kind === "bundled") return `Built-in image · ${source.label}`;
-    if (source.kind === "url") return `Remote stream · ${source.label}`;
-    return `Local file · ${source.label}`;
+/**
+ * Download a small image into an ArrayBuffer with streaming byte progress.
+ */
+export async function fetchWithProgress(url, { fetchImpl = globalThis.fetch, onProgress, signal } = {}) {
+    const doFetch = bindFetch(fetchImpl);
+    const response = await doFetch(url, { mode: "cors", signal });
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status} while downloading ${fileNameFromUrl(url)}`);
+    }
+    const total = Number(response.headers.get("content-length")) || 0;
+    if (!response.body?.getReader) {
+        const buf = await response.arrayBuffer();
+        onProgress?.(buf.byteLength, total || buf.byteLength);
+        return buf;
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        onProgress?.(loaded, total);
+    }
+    const merged = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return merged.buffer;
+}
+
+/**
+ * Turn a high-level disk spec into a high-performance v86 loadable descriptor.
+ */
+export async function resolveDiskSource(spec, {
+    fetchImpl = globalThis.fetch,
+    onProgress,
+    onStatus,
+    onStreamStats,
+    onStreamError,
+    persistIsoCache = true,
+    diskCache,
+    signal,
+} = {}) {
+    const doFetch = bindFetch(fetchImpl);
+    if (spec.kind === "file") {
+        const file = spec.file;
+        if (!file || typeof file.size !== "number" || file.size === 0) {
+            throw new Error("The selected ISO/disk file is empty.");
+        }
+        if (file.size <= INLINE_FILE_LIMIT) {
+            onStatus?.(`Reading ${file.name} into memory…`);
+            const buffer = await file.arrayBuffer();
+            onProgress?.(buffer.byteLength, buffer.byteLength);
+            return {
+                v86: { buffer },
+                mode: "file-inline",
+                sizeBytes: buffer.byteLength,
+                label: file.name,
+            };
+        }
+        const chunkedFile = new ChunkedFileBuffer(file);
+        return {
+            v86: chunkedFile,
+            streamBuffer: chunkedFile,
+            mode: "file-slice",
+            sizeBytes: file.size,
+            label: file.name,
+        };
+    }
+
+    if (spec.kind === "url") {
+        const check = validateRemoteUrl(spec.url);
+        if (!check.ok) throw new Error(check.reason);
+        onStatus?.("Verifying HTTP byte-range support…");
+        const probe = spec.preProbed?.ok
+            ? spec.preProbed
+            : await probeRemoteUrl(check.url, { fetchImpl: doFetch, signal });
+        if (!probe.ok) throw new Error(probe.reason);
+
+        const label = spec.label || fileNameFromUrl(probe.url);
+        if (probe.mode === "range") {
+            const streamBuffer = new ChunkedStreamBuffer({
+                url: probe.url,
+                fallbackUrls: spec.fallbackUrls || [],
+                size: probe.size,
+                persistCache: persistIsoCache,
+                diskCache,
+                fetchImpl: doFetch,
+                onStats: onStreamStats,
+                onChunkProgress: onProgress,
+                onError: onStreamError,
+            });
+            return {
+                v86: streamBuffer,
+                streamBuffer,
+                diskCache: streamBuffer.diskCache,
+                mode: "range",
+                sizeBytes: probe.size,
+                label,
+                resolvedUrl: probe.url,
+            };
+        }
+
+        if (probe.size && probe.size > DOWNLOAD_FALLBACK_LIMIT) {
+            throw new Error(
+                `This mirror does not support HTTP 206 byte-range requests and the ISO is ${Math.round(probe.size / 1048576)} MB. ` +
+                `Run \`npm start\` to stream through the built-in byte-range relay, or attach a local \`.iso\` file.`,
+            );
+        }
+
+        onStatus?.(`Downloading ${label}…`);
+        const buffer = await fetchWithProgress(probe.url, { fetchImpl: doFetch, onProgress, signal });
+        return {
+            v86: { buffer },
+            mode: "download",
+            sizeBytes: buffer.byteLength,
+            label,
+            resolvedUrl: probe.url,
+        };
+    }
+
+    throw new Error(`Unknown source kind "${spec?.kind}".`);
+}
+
+export function inferDeviceFromName(name) {
+    const raw = String(name || "");
+    if (isRelayRangeUrl(raw)) return "cdrom";
+    const clean = raw.split(/[?#]/)[0].toLowerCase();
+    if (clean.endsWith(".iso")) return "cdrom";
+    if (clean.endsWith(".flp") || clean.endsWith(".vfd")) return "fda";
+    return "hda";
 }

@@ -1,162 +1,254 @@
 /**
- * An optional, diskless ISO relay for the Node host. It is NOT an open proxy:
- * only operator-configured, named images are reachable. No client URL, cookie,
- * authorization header or arbitrary request header is forwarded upstream.
+ * Diskless multi-mirror HTTP byte-range relay for antiX Linux ISOs.
+ *
+ * Streams requested byte ranges (`?range=start-end`, `X-Byte-Range`, or
+ * `Range: bytes=start-end`) directly from official antiX HTTPS mirrors to the
+ * browser with CORS + Content-Range headers exposed and zero server disk space.
  */
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import { getEntry } from "../app/catalog.js";
 
-export const MINT_ID = "mint-19.3-xfce-32";
-export const MAX_RANGE_BYTES = 4 * 1024 * 1024;
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
+import { CATALOG, DEFAULT_EDITION_ID } from "../app/catalog.js";
+
+export { DEFAULT_EDITION_ID };
+
+export function buildDefaultEditionMirrors(isoUrlOverride) {
+    /** @type {Record<string, string[]>} */
+    const map = {};
+    for (const entry of CATALOG) {
+        const urls = [...new Set(entry.relayMirrors || [])];
+        map[entry.id] = isoUrlOverride && entry.id === DEFAULT_EDITION_ID ? [isoUrlOverride, ...urls] : urls;
+    }
+    return map;
+}
+
 const CORS = {
-    "Cache-Control": "no-store",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-    "Access-Control-Allow-Headers": "Range, X-Accept-Encoding",
-    "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+    "Access-Control-Allow-Headers": "Range, X-Byte-Range, Content-Type, If-Range",
+    "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, X-Resolved-Range",
+    "Cache-Control": "no-store, no-transform",
+    "CDN-Cache-Control": "no-store",
+    "Cloudflare-CDN-Cache-Control": "no-store",
+    "Vary": "Range, X-Byte-Range",
     "X-Content-Type-Options": "nosniff",
 };
 
-export function parseImageRange(header) {
-    const match = /^bytes=(\d+)-(\d+)$/.exec(header || "");
-    if (!match) return null;
-    const start = Number(match[1]), end = Number(match[2]);
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
-        || end - start + 1 > MAX_RANGE_BYTES) return null;
-    return { start, end };
-}
+const VALID_HEADER_VALUE = /^[\t\x20-\x7e]*$/;
 
-export function defaultMintUrls() {
-    return getEntry(MINT_ID).links.filter((link) => link.kind === "direct").map((link) => link.url);
-}
-
-function validateUpstream(url) {
-    const parsed = new URL(url);
-    if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) {
-        throw new Error("The configured image URL must use HTTP(S) without embedded credentials.");
-    }
-    return parsed.href;
-}
-
-export function createImageRelay({ mintUrls = defaultMintUrls(), fetchImpl = fetch, timeoutMs = 15_000 } = {}) {
-    // Configuration belongs to the server operator, never to an incoming request.
-    const images = new Map([[MINT_ID, mintUrls.map(validateUpstream)]]);
-    let active = 0;
-
-    const reply = (req, res, status, message) => {
-        if (res.destroyed || res.headersSent) return;
-        const body = JSON.stringify({ error: message });
-        res.writeHead(status, { ...CORS, "Content-Type": "application/json; charset=utf-8" });
-        res.end(req.method === "HEAD" ? undefined : body);
-    };
-
-    return async function handleImageRelay(req, res, url) {
-        if (url.pathname !== "/api/stream-images" && !url.pathname.startsWith("/api/images/")) return false;
-        if (req.method === "OPTIONS") {
-            res.writeHead(204, CORS).end();
-            return true;
+function defaultRequest(url, { method = "GET", headers = {}, timeoutMs = 4000, redirects = 5 } = {}) {
+    return new Promise((resolve, reject) => {
+        let parsed;
+        try { parsed = new URL(url); } catch (err) { return reject(err); }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+            return reject(new Error(`Unsupported mirror protocol ${parsed.protocol}`));
         }
-        if (!["GET", "HEAD"].includes(req.method)) {
-            reply(req, res, 405, "Only GET and HEAD are supported.");
-            return true;
-        }
-        if (url.search) {
-            reply(req, res, 400, "Image URLs cannot be supplied by a client.");
-            return true;
-        }
-        if (url.pathname === "/api/stream-images") {
-            const body = JSON.stringify({ images: [...images.keys()].map((id) => ({ id, url: `api/images/${id}.iso` })) });
-            res.writeHead(200, { ...CORS, "Content-Type": "application/json; charset=utf-8" });
-            res.end(req.method === "HEAD" ? undefined : body);
-            return true;
-        }
-        const id = /^\/api\/images\/([a-z0-9.-]+)\.iso$/.exec(url.pathname)?.[1];
-        const upstreamUrls = images.get(id);
-        if (!upstreamUrls?.length) {
-            reply(req, res, 404, "This image is not configured on this server.");
-            return true;
-        }
-        const range = parseImageRange(req.headers.range || (req.method === "HEAD" ? "bytes=0-1" : ""));
-        if (!range) {
-            reply(req, res, 400, `A single, explicit byte range of at most ${MAX_RANGE_BYTES} bytes is required. Full ISO downloads are disabled.`);
-            return true;
-        }
-        if (active >= 8) {
-            reply(req, res, 503, "The image relay is busy. Try again shortly.");
-            return true;
-        }
-
-        active++;
-        const controller = new AbortController();
-        const abort = () => controller.abort();
-        const onClose = () => { if (!res.writableEnded) abort(); };
-        req.once("aborted", abort);
-        res.once("close", onClose);
-        const timer = setTimeout(abort, timeoutMs);
-        let lastError = "The configured image mirrors are unreachable.";
-        try {
-            for (const upstream of upstreamUrls) {
-                if (controller.signal.aborted) break;
-                let response;
-                try {
-                    response = await fetchImpl(upstream, {
-                        headers: { Range: `bytes=${range.start}-${range.end}`, "Accept-Encoding": "identity" },
-                        signal: controller.signal,
-                        redirect: "follow",
-                    });
-                    const contentRange = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") || "");
-                    const start = Number(contentRange?.[1]), end = Number(contentRange?.[2]), size = Number(contentRange?.[3]);
-                    const length = end - start + 1;
-                    const encoded = response.headers.get("content-encoding");
-                    const contentLength = response.headers.get("content-length");
-                    const type = response.headers.get("content-type") || "application/octet-stream";
-                    const valid = response.status === 206 && Number.isSafeInteger(size) && size > range.start
-                        && start === range.start && end === Math.min(range.end, size - 1) && length > 0
-                        && (!encoded || encoded.toLowerCase() === "identity")
-                        && (contentLength === null || Number(contentLength) === length)
-                        && !/(?:text\/|application\/(?:json|xhtml\+xml))/i.test(type);
-                    if (!valid || !response.body) {
-                        // A mirror ignoring Range must never spill a whole ISO to the client.
-                        await response.body?.cancel?.().catch(() => {});
-                        lastError = "The mirror did not return a valid, uncompressed byte range. Full downloads are disabled.";
-                        continue;
-                    }
-                    if (req.method === "HEAD") {
-                        await response.body.cancel();
-                        res.writeHead(200, { ...CORS, "Content-Type": type, "Content-Length": size, "Accept-Ranges": "bytes" }).end();
-                        return true;
-                    }
-                    res.writeHead(206, {
-                        ...CORS, "Content-Type": type, "Content-Length": length,
-                        "Content-Range": `bytes ${start}-${end}/${size}`, "Accept-Ranges": "bytes",
-                    });
-                    let received = 0;
-                    const bounded = new Transform({
-                        transform(chunk, encoding, callback) {
-                            received += chunk.length;
-                            callback(received > length ? new Error("Upstream exceeded the requested byte range.") : null,
-                                received > length ? undefined : chunk);
-                        },
-                        flush(callback) {
-                            callback(received === length ? null : new Error("Upstream sent an incomplete byte range."));
-                        },
-                    });
-                    await pipeline(Readable.fromWeb(response.body), bounded, res, { signal: controller.signal });
-                    return true;
-                } catch {
-                    await response?.body?.cancel?.().catch(() => {});
-                    if (res.headersSent) { res.destroy(); return true; }
-                    lastError = "The server cannot reach the image mirror. Check its network access or configure MINT_ISO_URL.";
-                }
+        const transport = parsed.protocol === "https:" ? https : http;
+        const req = transport.request(parsed, {
+            method,
+            headers: { "User-Agent": "antiX-WebVM-Relay/3.0", ...headers },
+        }, (res) => {
+            if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+                res.resume();
+                if (redirects <= 0) return reject(new Error("Too many upstream redirects"));
+                const next = new URL(res.headers.location, parsed).href;
+                resolve(defaultRequest(next, { method, headers, timeoutMs, redirects: redirects - 1 }));
+                return;
             }
-            reply(req, res, 502, controller.signal.aborted ? "The image mirror timed out. No full ISO was downloaded." : lastError);
-        } finally {
-            clearTimeout(timer);
-            req.removeListener("aborted", abort);
-            res.removeListener("close", onClose);
-            active--;
+            resolve({ status: res.statusCode || 0, headers: res.headers, stream: res, url: parsed.href });
+        });
+        req.setTimeout(timeoutMs, () => req.destroy(new Error("Upstream mirror timed out")));
+        req.on("error", reject);
+        req.end();
+    });
+}
+
+function sendJson(req, res, status, value) {
+    const body = Buffer.from(JSON.stringify(value));
+    res.writeHead(status, { ...CORS, "Content-Type": "application/json; charset=utf-8", "Content-Length": body.length });
+    res.end(req.method === "HEAD" ? undefined : body);
+}
+
+function extractRangeSpec(req, url) {
+    const queryRange = url.searchParams.get("range");
+    if (queryRange && queryRange.trim()) return queryRange.trim();
+    const customHeader = req.headers["x-byte-range"];
+    if (typeof customHeader === "string" && customHeader.trim()) return customHeader.trim();
+    const rangeHeader = req.headers.range;
+    if (typeof rangeHeader === "string" && rangeHeader.trim()) return rangeHeader.trim();
+    return null;
+}
+
+/**
+ * @param {object} [options]
+ * @param {Record<string, string[]>} [options.editions]
+ * @param {string} [options.isoUrl]
+ * @param {typeof defaultRequest} [options.requestImpl]
+ * @param {number} [options.cacheTtlMs]
+ * @param {number} [options.maxBytesPerRequest]
+ */
+export function createImageRelay({
+    editions,
+    isoUrl = process.env.ANTIX_ISO_URL,
+    requestImpl = defaultRequest,
+    cacheTtlMs = 10 * 60_000,
+    maxBytesPerRequest = 32 * 1024 * 1024,
+} = {}) {
+    const editionMap = editions || buildDefaultEditionMirrors(isoUrl);
+    /** @type {Map<string, {url: string, size: number, checkedAt: number}>} */
+    const activeCache = new Map();
+
+    async function selectMirror(editionId) {
+        const urls = editionMap[editionId] || [];
+        if (!urls.length) throw new Error(`No mirrors configured for edition "${editionId}".`);
+        const cached = activeCache.get(editionId);
+        if (cached && Date.now() - cached.checkedAt < cacheTtlMs) return cached;
+
+        const failures = [];
+        for (const candidate of urls) {
+            try {
+                const probe = await requestImpl(candidate, { method: "GET", headers: { Range: "bytes=0-63" } });
+                const range = String(probe.headers["content-range"] || "");
+                probe.stream?.destroy?.();
+                const match = /^bytes\s+0-\d+\/(\d+)$/i.exec(range);
+                if (probe.status === 206 && match) {
+                    const resolved = { url: probe.url || candidate, size: Number(match[1]), checkedAt: Date.now() };
+                    activeCache.set(editionId, resolved);
+                    return resolved;
+                }
+                failures.push(`${new URL(candidate).host} -> HTTP ${probe.status}`);
+            } catch (error) {
+                failures.push(`${candidate} -> ${error.message}`);
+            }
         }
-        return true;
+        throw new Error(`No antiX mirror responded with HTTP 206 byte ranges (${failures.join("; ")})`);
+    }
+
+    return async function handleRelay(req, res, url) {
+        if (!url.pathname.startsWith("/api/images/")) return false;
+        if (req.method === "OPTIONS") {
+            res.writeHead(204, CORS);
+            res.end();
+            return true;
+        }
+        if (req.method !== "GET" && req.method !== "HEAD") {
+            sendJson(req, res, 405, { error: "Only GET and HEAD are supported." });
+            return true;
+        }
+
+        if (url.pathname === "/api/images/status") {
+            const available = Object.keys(editionMap).map((id) => ({
+                id,
+                path: `/api/images/stream/${id}`,
+                legacyPath: `/api/images/${id}.iso`,
+                mirrors: editionMap[id].length,
+            }));
+            sendJson(req, res, 200, { available, defaultEdition: DEFAULT_EDITION_ID, rangeQuerySupported: true });
+            return true;
+        }
+
+        const rawTail = decodeURIComponent(url.pathname.slice("/api/images/".length));
+        const chunkMatch = /^chunk\/([^/]+)\/(\d+)-(\d+)(?:\.bin)?$/i.exec(rawTail);
+        const asImmutableChunk = Boolean(chunkMatch);
+        const slug = chunkMatch
+            ? chunkMatch[1].replace(/\.iso$/i, "")
+            : rawTail.replace(/^(?:stream|slice)\//i, "").replace(/\.iso$/i, "");
+        const editionId = slug === "antix" ? DEFAULT_EDITION_ID : slug;
+        if (!editionMap[editionId]) return false;
+
+        let target;
+        try {
+            target = await selectMirror(editionId);
+        } catch (error) {
+            sendJson(req, res, 502, { error: error.message });
+            return true;
+        }
+
+        const rangeSpec = chunkMatch ? `${chunkMatch[2]}-${chunkMatch[3]}` : extractRangeSpec(req, url);
+
+        if (req.method === "HEAD" && !rangeSpec) {
+            res.writeHead(200, {
+                ...CORS,
+                "Content-Type": "application/octet-stream",
+                "Content-Length": target.size,
+                "Accept-Ranges": "bytes",
+            });
+            res.end();
+            return true;
+        }
+
+        if (!rangeSpec) {
+            res.writeHead(416, {
+                ...CORS,
+                "Content-Type": "application/json; charset=utf-8",
+                "Content-Range": `bytes */${target.size}`,
+            });
+            res.end(JSON.stringify({ error: "Byte range required (`?range=start-end` or `Range: bytes=start-end`)." }));
+            return true;
+        }
+
+        const match = /^(?:bytes=)?(\d+)-(\d*)$/i.exec(rangeSpec);
+        if (!match) {
+            res.writeHead(416, { ...CORS, "Content-Range": `bytes */${target.size}` });
+            res.end();
+            return true;
+        }
+        const start = Number(match[1]);
+        const requestedEnd = match[2] ? Number(match[2]) : Math.min(target.size - 1, start + maxBytesPerRequest - 1);
+        const end = Math.min(target.size - 1, requestedEnd, start + maxBytesPerRequest - 1);
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= target.size) {
+            res.writeHead(416, { ...CORS, "Content-Range": `bytes */${target.size}` });
+            res.end();
+            return true;
+        }
+
+        try {
+            const upstream = await requestImpl(target.url, {
+                method: req.method === "HEAD" ? "HEAD" : "GET",
+                headers: { Range: `bytes=${start}-${end}` },
+            });
+            if (upstream.status !== 206) {
+                upstream.stream?.destroy?.();
+                activeCache.delete(editionId);
+                sendJson(req, res, 502, { error: `Mirror returned HTTP ${upstream.status} instead of 206 Partial Content.` });
+                return true;
+            }
+            const length = end - start + 1;
+            const contentRange = String(upstream.headers["content-range"] || "");
+            const crMatch = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange.trim());
+            if (crMatch && (Number(crMatch[1]) !== start || Number(crMatch[2]) !== end)) {
+                upstream.stream?.destroy?.();
+                activeCache.delete(editionId);
+                sendJson(req, res, 502, { error: `Mirror returned mismatched range "${contentRange}".` });
+                return true;
+            }
+            const safeRange = VALID_HEADER_VALUE.test(contentRange) && contentRange
+                ? contentRange
+                : `bytes ${start}-${end}/${target.size}`;
+            res.writeHead(206, {
+                ...CORS,
+                "Content-Type": "application/octet-stream",
+                "Content-Length": length,
+                "Content-Range": safeRange,
+                "X-Resolved-Range": `${start}-${end}`,
+                "Accept-Ranges": "bytes",
+            });
+            if (req.method === "HEAD") {
+                upstream.stream?.destroy?.();
+                res.end();
+                return true;
+            }
+            const body = upstream.stream instanceof Readable ? upstream.stream : Readable.from(upstream.stream);
+            req.on("close", () => body.destroy());
+            body.on("error", () => res.destroy());
+            body.pipe(res);
+            return true;
+        } catch (error) {
+            activeCache.delete(editionId);
+            if (!res.headersSent) sendJson(req, res, 502, { error: `Upstream antiX read failed: ${error.message}` });
+            else res.destroy();
+            return true;
+        }
     };
 }

@@ -1,0 +1,22 @@
+{
+  "name": "antiX 16 GB Native noVNC Cloud VM",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "16gb",
+    "storage": "32gb"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "onCreateCommand": "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tigervnc-standalone-server tigervnc-common icewm lxterminal pcmanfm firefox-esr dillo htop procps python3-aiohttp dbus-x11 x11-xserver-utils fonts-dejavu-core && chmod +x cloud-vm/*.sh",
+  "postStartCommand": "bash cloud-vm/start-codespace.sh",
+  "forwardPorts": [7860],
+  "portsAttributes": {
+    "7860": {
+      "label": "antiX noVNC VM Website",
+      "onAutoForward": "openBrowser",
+      "visibility": "public"
+    }
+  }
+}

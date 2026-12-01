@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""
+Unified port-7860 `noVNC` WebSocket RFB (`/websockify`) + Cloud Save/Restore API
++ Static VM Website host for Render Free Docker & GitHub Codespaces (16 GB RAM).
+"""
+
+import asyncio
+import json
+import mimetypes
+import os
+import pathlib
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from aiohttp import WSMsgType, web
+
+PORT = int(os.environ.get("PORT", "7860"))
+VNC_HOST = os.environ.get("VNC_HOST", "127.0.0.1")
+VNC_PORT = int(os.environ.get("VNC_PORT", "5901"))
+HOME_DIR = os.environ.get("VM_HOME", os.environ.get("HOME", "/home/demo"))
+WEB_ROOT = pathlib.Path(
+    os.environ.get(
+        "VM_WEB_ROOT",
+        str(pathlib.Path(__file__).resolve().parent.parent),
+    )
+).resolve()
+SAVE_VAULT_URL = os.environ.get(
+    "SAVE_VAULT_URL",
+    "https://bmgmuykcjhppxauzxefs.supabase.co/functions/v1/novnc-save-vault",
+).rstrip("/")
+
+BOOTED_AT = time.time()
+RESTORED_KEYS: set[str] = set()
+SAVE_LOCK = asyncio.Lock()
+
+CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Save-Key, X-Save-Label, Authorization",
+}
+
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
+
+
+def is_vnc_ready() -> bool:
+    try:
+        with socket.create_connection((VNC_HOST, VNC_PORT), timeout=0.25):
+            return True
+    except OSError:
+        return False
+
+
+def read_host_specs() -> dict:
+    cores = os.cpu_count() or 2
+    cpu_model = "x86_64 Native Server CPU"
+    try:
+        with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.lower().startswith("model name"):
+                    cpu_model = line.split(":", 1)[1].strip()
+                    break
+    except OSError:
+        pass
+
+    ram_total_mb = 8192
+    ram_avail_mb = 7000
+    try:
+        mem = {}
+        with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                parts = line.split(":")
+                if len(parts) == 2:
+                    mem[parts[0].strip()] = int(parts[1].strip().split()[0])
+        if "MemTotal" in mem:
+            ram_total_mb = mem["MemTotal"] // 1024
+        if "MemAvailable" in mem:
+            ram_avail_mb = mem["MemAvailable"] // 1024
+    except OSError:
+        pass
+
+    disk_total_gb = 32.0
+    disk_free_gb = 28.0
+    try:
+        os.makedirs(HOME_DIR, exist_ok=True)
+        usage = shutil.disk_usage(HOME_DIR)
+        disk_total_gb = round(usage.total / (1024 ** 3), 1)
+        disk_free_gb = round(usage.free / (1024 ** 3), 1)
+    except OSError:
+        pass
+
+    loadavg = [0.0, 0.0, 0.0]
+    try:
+        loadavg = [round(x, 2) for x in os.getloadavg()]
+    except OSError:
+        pass
+
+    return {
+        "ok": True,
+        "vncReady": is_vnc_ready(),
+        "cpuCores": cores,
+        "cpus": cores,
+        "cpuModel": cpu_model,
+        "ramTotalMB": ram_total_mb,
+        "ramAvailMB": ram_avail_mb,
+        "ramUsedMB": max(0, ram_total_mb - ram_avail_mb),
+        "diskTotalGB": disk_total_gb,
+        "diskFreeGB": disk_free_gb,
+        "diskUsedGB": round(max(0.0, disk_total_gb - disk_free_gb), 1),
+        "loadavg": loadavg,
+        "uptimeSeconds": round(time.time() - BOOTED_AT, 1),
+    }
+
+
+def extract_save_key(request: web.Request) -> str:
+    key = (request.headers.get("X-Save-Key") or request.query.get("key") or "").strip()
+    if 12 <= len(key) <= 160 and all(c.isalnum() or c in "-_:." for c in key):
+        return key
+    return ""
+
+
+def _sync_download_and_restore(save_key: str) -> dict:
+    req = urllib.request.Request(
+        f"{SAVE_VAULT_URL}/load",
+        method="GET",
+        headers={"X-Save-Key": save_key, "User-Agent": "antiX-noVNC-CloudVM/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            archive_bytes = resp.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {"ok": True, "restored": False, "exists": False}
+        raise RuntimeError(f"Vault HTTP {e.code}") from e
+
+    if not archive_bytes:
+        return {"ok": True, "restored": False, "exists": False}
+
+    os.makedirs(HOME_DIR, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
+        tmp.write(archive_bytes)
+        tmp_path = tmp.name
+
+    try:
+        subprocess.run(["tar", "-xzf", tmp_path, "-C", HOME_DIR], check=True, timeout=30)
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    return {"ok": True, "restored": True, "exists": True, "sizeBytes": len(archive_bytes)}
+
+
+def _sync_archive_and_upload(save_key: str, label: str) -> dict:
+    os.makedirs(HOME_DIR, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
+        tmp_path = tmp.name
+
+    try:
+        subprocess.run(
+            [
+                "tar",
+                "--exclude=.cache",
+                "--exclude=.vnc/*.log",
+                "--exclude=.vnc/*.pid",
+                "--exclude=.mozilla/firefox/*/storage/default/https*",
+                "--exclude=.local/share/Trash",
+                "-czf",
+                tmp_path,
+                "-C",
+                HOME_DIR,
+                ".",
+            ],
+            check=True,
+            timeout=45,
+        )
+        with open(tmp_path, "rb") as f:
+            payload = f.read()
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    req = urllib.request.Request(
+        f"{SAVE_VAULT_URL}/save",
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/gzip",
+            "X-Save-Key": save_key,
+            "X-Save-Label": label[:80],
+            "User-Agent": "antiX-noVNC-CloudVM/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@web.middleware
+async def cors_middleware(request: web.Request, handler):
+    if request.method == "OPTIONS":
+        return web.Response(status=204, headers=CORS_HEADERS)
+    resp = await handler(request)
+    for k, v in CORS_HEADERS.items():
+        resp.headers.setdefault(k, v)
+    return resp
+
+
+async def handle_health(_request: web.Request) -> web.Response:
+    return web.json_response(read_host_specs(), headers={"Cache-Control": "no-store"})
+
+
+async def handle_wake(request: web.Request) -> web.Response:
+    save_key = extract_save_key(request)
+    restore_info = {"restored": False}
+    if save_key and save_key not in RESTORED_KEYS:
+        async with SAVE_LOCK:
+            if save_key not in RESTORED_KEYS:
+                try:
+                    restore_info = await asyncio.to_thread(_sync_download_and_restore, save_key)
+                    RESTORED_KEYS.add(save_key)
+                except Exception as exc:
+                    restore_info = {"restored": False, "warning": str(exc)}
+
+    for _ in range(35):
+        specs = read_host_specs()
+        if specs["vncReady"]:
+            return web.json_response({**specs, **restore_info}, headers={"Cache-Control": "no-store"})
+        await asyncio.sleep(0.1)
+
+    return web.json_response({**read_host_specs(), **restore_info}, headers={"Cache-Control": "no-store"})
+
+
+async def handle_save(request: web.Request) -> web.Response:
+    save_key = extract_save_key(request)
+    if not save_key:
+        return web.json_response({"ok": False, "error": "Missing X-Save-Key header."}, status=400)
+    label = request.headers.get("X-Save-Label") or "antiX Cloud VM"
+    async with SAVE_LOCK:
+        try:
+            result = await asyncio.to_thread(_sync_archive_and_upload, save_key, label)
+            RESTORED_KEYS.add(save_key)
+            return web.json_response(result)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+
+async def handle_restore(request: web.Request) -> web.Response:
+    save_key = extract_save_key(request)
+    if not save_key:
+        return web.json_response({"ok": False, "error": "Missing X-Save-Key header."}, status=400)
+    async with SAVE_LOCK:
+        try:
+            result = await asyncio.to_thread(_sync_download_and_restore, save_key)
+            RESTORED_KEYS.add(save_key)
+            return web.json_response(result)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+
+async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
+    protocols = []
+    offered = request.headers.get("Sec-WebSocket-Protocol", "")
+    if "binary" in [p.strip() for p in offered.split(",")]:
+        protocols.append("binary")
+
+    ws = web.WebSocketResponse(protocols=protocols, max_msg_size=16 * 1024 * 1024, heartbeat=25.0)
+    await ws.prepare(request)
+
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(VNC_HOST, VNC_PORT),
+            timeout=5.0,
+        )
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except Exception:
+        await ws.close(code=1011, message=b"VNC server unavailable")
+        return ws
+
+    async def ws_to_tcp():
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.BINARY:
+                    writer.write(msg.data)
+                    await writer.drain()
+                elif msg.type == WSMsgType.TEXT:
+                    writer.write(msg.data.encode("latin1", errors="ignore"))
+                    await writer.drain()
+                elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                    break
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def tcp_to_ws():
+        try:
+            while not ws.closed:
+                chunk = await reader.read(65536)
+                if not chunk:
+                    break
+                await ws.send_bytes(chunk)
+        finally:
+            if not ws.closed:
+                await ws.close()
+
+    await asyncio.gather(ws_to_tcp(), tcp_to_ws(), return_exceptions=True)
+    return ws
+
+
+async def handle_static(request: web.Request) -> web.StreamResponse:
+    rel = request.match_info.get("path", "") or "index.html"
+    if any(part.startswith(".") for part in pathlib.PurePosixPath(rel).parts):
+        raise web.HTTPNotFound()
+    target = (WEB_ROOT / rel).resolve()
+    if not str(target).startswith(str(WEB_ROOT)) or not target.is_file():
+        if rel == "index.html":
+            return web.json_response({"service": "antiX-noVNC-CloudVM", **read_host_specs()})
+        raise web.HTTPNotFound()
+    return web.FileResponse(target)
+
+
+def create_app() -> web.Application:
+    app = web.Application(middlewares=[cors_middleware])
+    app.router.add_get("/api/health", handle_health)
+    app.router.add_get("/api/wake", handle_wake)
+    app.router.add_post("/api/wake", handle_wake)
+    app.router.add_post("/api/save", handle_save)
+    app.router.add_post("/api/restore", handle_restore)
+    app.router.add_get("/websockify", handle_websockify)
+    app.router.add_get("/", handle_static)
+    app.router.add_get("/{path:.*}", handle_static)
+    return app
+
+
+if __name__ == "__main__":
+    web.run_app(create_app(), host="0.0.0.0", port=PORT, print=lambda msg: print(msg, flush=True))
