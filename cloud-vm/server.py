@@ -270,38 +270,45 @@ async def _run_cmd(argv, timeout_s: float):
 
 async def probe_gpu() -> None:
     """Identify the emulated GPU, then run a short glxgears benchmark."""
-    code, out = await _run_cmd(["glxinfo", "-B"], timeout=8)
-    if code != 0 or "OpenGL renderer" not in out:
-        GPU_INFO.update({"ok": False, "probing": False, "note": "GLX unavailable"})
+    try:
+        code, out = await _run_cmd(["glxinfo", "-B"], timeout=8)
+        if code != 0 or "OpenGL renderer" not in out:
+            GPU_INFO.update({"ok": False, "probing": False, "note": "GLX unavailable"})
+            return
+        renderer = version = vendor = None
+        for line in out.splitlines():
+            if line.startswith("OpenGL renderer string:"):
+                renderer = line.split(":", 1)[1].strip()
+            elif line.startswith("OpenGL version string:"):
+                version = line.split(":", 1)[1].strip()
+            elif line.startswith("OpenGL vendor string:"):
+                vendor = line.split(":", 1)[1].strip()
+        GPU_INFO.update(
+            {
+                "ok": True,
+                "probing": False,
+                "renderer": renderer or "Mesa llvmpipe",
+                "version": version,
+                "vendor": vendor,
+                "software": "llvmpipe" in (renderer or "").lower() or "softpipe" in (renderer or "").lower(),
+                "cores": os.cpu_count() or 1,
+            }
+        )
+    except Exception as e:
+        GPU_INFO.update({"ok": False, "probing": False, "error": f"{type(e).__name__}: {e}"})
         return
-    renderer = version = vendor = None
-    for line in out.splitlines():
-        if line.startswith("OpenGL renderer string:"):
-            renderer = line.split(":", 1)[1].strip()
-        elif line.startswith("OpenGL version string:"):
-            version = line.split(":", 1)[1].strip()
-        elif line.startswith("OpenGL vendor string:"):
-            vendor = line.split(":", 1)[1].strip()
-    GPU_INFO.update(
-        {
-            "ok": True,
-            "probing": False,
-            "renderer": renderer or "Mesa llvmpipe",
-            "version": version,
-            "vendor": vendor,
-            "software": "llvmpipe" in (renderer or "").lower() or "softpipe" in (renderer or "").lower(),
-            "cores": os.cpu_count() or 1,
-        }
-    )
-    # llvmpipe JIT-compiles shaders on first draw under boot load — allow
-    # well past the 5 s window before glxgears prints its first FPS line.
-    code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], timeout=16)
-    GPU_INFO["benchCode"] = code
-    GPU_INFO["benchRaw"] = (out or "")[:240]
-    m = re.search(r"([\d.]+)\s+frames in\s+[\d.]+\s+seconds\s*=\s*([\d.]+)\s*FPS", out)
-    if m:
-        GPU_INFO["frames"] = int(float(m.group(1)))
-        GPU_INFO["fps"] = float(m.group(2))
+    try:
+        # llvmpipe JIT-compiles shaders on first draw under boot load — allow
+        # well past the 5 s window before glxgears prints its first FPS line.
+        code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], timeout=16)
+        GPU_INFO["benchCode"] = code
+        GPU_INFO["benchRaw"] = (out or "")[:240]
+        m = re.search(r"([\d.]+)\s+frames in\s+[\d.]+\s+seconds\s*=\s*([\d.]+)\s*FPS", out)
+        if m:
+            GPU_INFO["frames"] = int(float(m.group(1)))
+            GPU_INFO["fps"] = float(m.group(2))
+    except Exception as e:
+        GPU_INFO["benchError"] = f"{type(e).__name__}: {e}"
 
 
 async def _probe_gpu_later() -> None:
