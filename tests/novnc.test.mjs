@@ -459,12 +459,12 @@ test("GPU emulator stack: Mesa llvmpipe cloud GPU + browser GPU card", () => {
     assert.match(fusionSrc, /info\.gpu/, "telemetry must map the health gpu field");
     assert.match(fusionSrc, /GPU: \$\{gpuLabel\(hostInfo\)\}/, "neofetch must print the GPU line");
 
-    // Browser WebVM: GPU Emulator card + 16 GB Absolute Max pill.
+    // Browser WebVM: GPU Emulator card + single Best Settings hero pill.
     assert.match(indexSrc, /id="gpu-emu-card"/, "Overdrive section must show the GPU Emulator card");
-    assert.match(indexSrc, /id="btn-hero-max"/, "hero must offer the 16 GB Absolute Max pill");
+    assert.match(indexSrc, /id="btn-hero-best"/, "hero must offer the single Best Settings pill");
     assert.match(indexSrc, /Mesa llvmpipe/, "Render card must advertise the emulated GPU");
-    assert.match(appSrc, /dom\.btnHeroMax\.addEventListener\("click", \(\) => applyHardwarePreset\("extreme16"\)\)/,
-        "16 GB pill must apply the extreme16 ceiling preset");
+    assert.match(appSrc, /dom\.btnHeroBest\.addEventListener\("click", \(\) => applyHardwarePreset\("overdrive"\)\)/,
+        "best pill must apply the overdrive ceiling preset");
     assert.match(appSrc, /gpu-emu-mode/, "app must drive the GPU Emulator card");
 });
 
@@ -487,4 +487,53 @@ test("FusionOS desktop session: custom UI systems on the real Debian base", () =
     // Image ships the tools that make the custom desktop possible.
     assert.match(dockerfile, /imagemagick/, "Dockerfile must ship ImageMagick (wallpaper + screenshots)");
     assert.match(dockerfile, /xwallpaper/, "Dockerfile must ship xwallpaper");
+});
+
+test("Minimal UI: VM cursor swap, best-settings-only hero, dashboard IA, no Firefox entry", () => {
+    const styles = fs.readFileSync(path.join(ROOT, "app/styles.css"), "utf8");
+    const indexSrc = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+    const appSrc = fs.readFileSync(path.join(ROOT, "app/app.js"), "utf8");
+    const fusionSrc = fs.readFileSync(path.join(ROOT, "app/fusion-os.js"), "utf8");
+
+    // Host cursor hides over BOTH VM surfaces (noVNC cloud + v86 WebVM);
+    // noVNC's inline url() (the VM cursor) still wins over this rule.
+    assert.match(styles, /#novnc_container,[\s\S]*cursor: none;/, "noVNC stage must hide the host cursor");
+    assert.match(styles, /#screen_container,[\s\S]*cursor: none;/, "v86 stage must hide the host cursor");
+    assert.match(styles, /#novnc_container canvas/, "rule must cover the noVNC canvas");
+
+    // Website shows ONE hero control: the Best Settings pill.
+    assert.match(indexSrc, /id="btn-hero-best"/, "hero must offer the single Best Settings pill");
+    assert.doesNotMatch(indexSrc, /id="btn-hero-overdrive"/, "old multi-pill hero must be gone");
+    assert.doesNotMatch(indexSrc, /id="btn-hero-max"/, "old multi-pill hero must be gone");
+
+    // Advanced knobs live behind collapsed <details>; best + GPU cards stay visible.
+    const advCount = (indexSrc.match(/class="advanced-details"/g) || []).length;
+    assert.ok(advCount >= 1, `expected the advanced-details group, got ${advCount}`);
+    assert.match(indexSrc, /id="best-settings-notes"/, "Best Settings card must exist");
+    assert.ok(
+        indexSrc.indexOf('id="best-settings-card"') < indexSrc.indexOf('id="cpu-mode-select"'),
+        "Best card must come before the advanced knobs",
+    );
+
+    // app.js drives the new pill + live best-settings summary.
+    assert.match(appSrc, /btnHeroBest: \$\("btn-hero-best"\)/, "dom must reference the best pill");
+    assert.match(appSrc, /applyHardwarePreset\("overdrive"\)\)/, "best pill applies the overdrive preset");
+    assert.doesNotMatch(appSrc, /btnHeroOverdrive/, "old hero pill wiring must be gone");
+
+    // Dashboard IA: side navigation + exactly ten views, switched by switchView().
+    const navCount = (indexSrc.match(/data-nav="/g) || []).length;
+    const viewCount = (indexSrc.match(/data-view="/g) || []).length;
+    assert.strictEqual(navCount, 10, `side nav must have10 entries, got ${navCount}`);
+    assert.strictEqual(viewCount, 10, `dashboard must have10 views, got ${viewCount}`);
+    assert.match(indexSrc, /<nav class="side-nav"/, "side navigation must wrap the views");
+    assert.match(appSrc, /function switchView\(/, "app must implement switchView");
+    assert.match(appSrc, /switchView\("console"\)/, "booting must land on the Console view");
+    assert.match(appSrc, /switchView\("settings"\)/, "settings button must open the Settings view");
+
+    // Firefox is NOT a dock/app entry — Dockerfile pre-warms the profile instead.
+    assert.doesNotMatch(fusionSrc, /id: "firefox"/, "no Firefox app entry in the dock");
+    assert.doesNotMatch(fusionSrc, /mountFirefox/, "no one-click Firefox mount helper");
+    assert.match(fusionSrc, /#mountX11Portal/, "desktop must still wire the X11 portal");
+    assert.match(indexSrc, /id="fusion_container"/, "FusionOS desktop host must exist for X11 apps");
+    assert.match(appSrc, /dom\.btnSettings/, "settings button must stay wired");
 });

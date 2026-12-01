@@ -61,6 +61,24 @@ RUN chmod +x /opt/novnc-gateway/start-container.sh
 USER 1000
 WORKDIR /home/demo
 
+# Firefox speed: pre-create the profile + skip first-run setup at image
+# build, so the first click in antiX opens near-instantly instead of
+# spending seconds creating ~/.mozilla and showing first-run pages.
+RUN firefox-esr --headless --screenshot /tmp/ff-warm.png about:blank >/dev/null 2>&1 || true; \
+    for p in /home/demo/.mozilla/firefox/*.default*; do \
+        if [ -d "$p" ]; then \
+            printf '%s\n' \
+                'user_pref("browser.shell.checkDefaultBrowser", false);' \
+                'user_pref("browser.startup.homepage_override.mstone", "ignore");' \
+                'user_pref("browser.startup.page", 0);' \
+                'user_pref("browser.sessionstore.resume_from_crash", false);' \
+                'user_pref("toolkit.telemetry.enabled", false);' \
+                'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);' \
+                > "$p/user.js"; \
+        fi; \
+    done; \
+    rm -f /tmp/ff-warm.png
+
 EXPOSE 7860
 
 CMD ["/opt/novnc-gateway/start-container.sh"]

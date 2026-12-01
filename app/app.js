@@ -158,9 +158,8 @@ const dom = {
     specLogin: $("spec-login"),
     bootProfileBar: $("boot-profile-bar"),
     bootProfileHeading: $("boot-profile-heading"),
-    btnHeroBalanced: $("btn-hero-balanced"),
-    btnHeroOverdrive: $("btn-hero-overdrive"),
-    btnHeroMax: $("btn-hero-max"),
+    btnHeroBest: $("btn-hero-best"),
+    bestNotes: $("best-settings-notes"),
     gpuEmuMode: $("gpu-emu-mode"),
     gpuEmuNotes: $("gpu-emu-notes"),
     bootProfilePills: $("boot-profile-pills"),
@@ -1027,10 +1026,12 @@ function syncUiFromState() {
     }
     dom.bootProfileHeading.textContent = isCustomOs ? "Hardware Power Mode" : "Boot profile & Hardware Power";
     dom.bootProfilePills.hidden = isCustomOs || isFusionOs;
-    dom.btnHeroBalanced.dataset.active = String(state.memoryMB === 3072 && state.vgaMB >= 128);
-    dom.btnHeroOverdrive.dataset.active = String(state.memoryMB >= 8192 && state.vgaMB === 256);
-    if (dom.btnHeroMax) {
-        dom.btnHeroMax.dataset.active = String(state.memoryMB >= 16384 && state.vgaMB === 256);
+    if (dom.btnHeroBest) {
+        dom.btnHeroBest.dataset.active = String(state.memoryMB >= 8192 && state.vgaMB === 256);
+    }
+    if (dom.bestNotes) {
+        const bestCpu = state.cpuMode === "safe" ? "Interpreter" : state.cpuMode === "eco" ? "ECO JIT" : "Turbo JIT";
+        dom.bestNotes.textContent = `${bestCpu} · ${state.memoryMB} MB${state.memoryMB > MEM64_THRESHOLD_MB ? " mem64" : ""} · ${state.vgaMB} MB GPU · ${state.diskGB} GB SSD · ACPI ${state.acpi ? "on" : "off"}`;
     }
     if (dom.gpuEmuMode) {
         dom.gpuEmuMode.textContent = state.virtioGpu ? "VirtIO-GPU 2D (WebGPU)" : "Bochs SVGA";
@@ -1297,6 +1298,30 @@ function selectBootProfile(profileId) {
 
 /* ---------- Drawer ---------- */
 
+const DASHBOARD_VIEWS = [
+    "overview", "console", "os", "performance", "storage",
+    "bootmedia", "networking", "snapshots", "security", "settings",
+];
+
+function qsa(selector) {
+    return typeof document.querySelectorAll === "function"
+        ? Array.from(document.querySelectorAll(selector))
+        : [];
+}
+
+function switchView(name) {
+    if (!DASHBOARD_VIEWS.includes(name)) name = "overview";
+    qsa("[data-view]").forEach((el) => {
+        el.classList.toggle("is-active", el.dataset.view === name);
+    });
+    qsa(".nav-item[data-nav]").forEach((btn) => {
+        const on = btn.dataset.nav === name;
+        btn.classList.toggle("is-active", on);
+        if (on) btn.setAttribute("aria-current", "page");
+        else btn.removeAttribute("aria-current");
+    });
+}
+
 function setDrawerOpen(open) {
     dom.settingsDrawer.hidden = !open;
     dom.drawerBackdrop.hidden = !open;
@@ -1310,7 +1335,7 @@ function setDrawerOpen(open) {
 }
 
 function openOsGuide() {
-    setDrawerOpen(true);
+    switchView("os");
     if (dom.osGuideSection) {
         dom.osGuideSection.open = true;
         dom.osGuideSection.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -1460,6 +1485,7 @@ async function bootFusionMachine({ autoRestore = true } = {}) {
     cancelIdleWarmup();
     hideAlert();
     setDrawerOpen(false);
+    switchView("console");
     state.bootStartedAt = performance.now();
 
     if (dom.screenContainer) dom.screenContainer.hidden = true;
@@ -1520,6 +1546,7 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
     cancelIdleWarmup();
     hideAlert();
     setDrawerOpen(false);
+    switchView("console");
     state.bootStartedAt = performance.now();
 
     if (dom.screenContainer) dom.screenContainer.hidden = true;
@@ -1682,6 +1709,7 @@ async function bootMachine({ initialState = null, snapshotName = "" } = {}) {
     cancelIdleWarmup();
     hideAlert();
     setDrawerOpen(false);
+    switchView("console");
     state.bootStartedAt = performance.now();
 
     const entry = getEntry(state.editionId) || getDefaultEntry();
@@ -1734,7 +1762,7 @@ async function bootMachine({ initialState = null, snapshotName = "" } = {}) {
             let diskSpec;
             if (state.sourceMode === "file") {
                 if (!state.localFile) {
-                    setDrawerOpen(true);
+                    switchView("bootmedia");
                     throw new Error("Choose a local `.iso` or `.img` file first.");
                 }
                 deviceSlot = inferDeviceFromName(state.localFile.name);
@@ -1742,7 +1770,7 @@ async function bootMachine({ initialState = null, snapshotName = "" } = {}) {
             } else if (state.sourceMode === "url") {
                 const check = validateRemoteUrl(state.customUrl);
                 if (!check.ok) {
-                    setDrawerOpen(true);
+                    switchView("bootmedia");
                     throw new Error(check.reason);
                 }
                 deviceSlot = inferDeviceFromName(check.url);
@@ -2040,6 +2068,7 @@ function syncTransportState() {
 
         dom.idleCard.hidden = active;
         dom.screenContainer.dataset.active = "false";
+        switchView(active ? "console" : "overview");
         dom.editionSelect.disabled = active;
 
         dom.btnBoot.hidden = active;
@@ -2085,6 +2114,7 @@ function syncTransportState() {
 
     dom.idleCard.hidden = active;
     dom.screenContainer.dataset.active = String(active);
+    switchView(active ? "console" : "overview");
     dom.editionSelect.disabled = active;
 
     dom.btnBoot.hidden = active;
@@ -2701,7 +2731,10 @@ function bindEvents() {
 
     dom.btnDismissAlert.addEventListener("click", hideAlert);
 
-    dom.btnSettings.addEventListener("click", () => setDrawerOpen(dom.settingsDrawer.hidden));
+    dom.btnSettings.addEventListener("click", () => switchView("settings"));
+    qsa(".nav-item[data-nav]").forEach((btn) => {
+        btn.addEventListener("click", () => switchView(btn.dataset.nav));
+    });
     dom.btnCloseDrawer.addEventListener("click", () => setDrawerOpen(false));
     dom.drawerBackdrop.addEventListener("click", () => setDrawerOpen(false));
 
@@ -2747,9 +2780,7 @@ function bindEvents() {
     dom.btnPresetBalanced.addEventListener("click", () => applyHardwarePreset("balanced"));
     dom.btnPresetOverdrive.addEventListener("click", () => applyHardwarePreset("overdrive"));
     dom.btnPresetExtreme.addEventListener("click", () => applyHardwarePreset("extreme16"));
-    dom.btnHeroBalanced.addEventListener("click", () => applyHardwarePreset("balanced"));
-    dom.btnHeroOverdrive.addEventListener("click", () => applyHardwarePreset("overdrive"));
-    dom.btnHeroMax.addEventListener("click", () => applyHardwarePreset("extreme16"));
+    dom.btnHeroBest.addEventListener("click", () => applyHardwarePreset("overdrive"));
 
     dom.quickIsoInput.addEventListener("change", (e) => attachLocalFile(e.target.files?.[0]));
     dom.drawerFileInput.addEventListener("change", (e) => attachLocalFile(e.target.files?.[0]));

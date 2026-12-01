@@ -181,7 +181,8 @@ code {
 
 .shell {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) 28px;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     height: 100dvh;
     width: 100vw;
     position: relative;
@@ -2347,5 +2348,207 @@ code {
 
     .fusion-files {
         grid-template-columns: 1fr;
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   VM cursor swap: the HOST pointer hides over VM surfaces.
+   - noVNC applies the remote (VM) cursor as an inline CSS url(),
+     which still wins over this rule once the server sends it.
+   - v86 guests draw their own cursor into the emulated framebuffer.
+   Website chrome outside these stages keeps the normal cursor.
+   ═══════════════════════════════════════════════════════════ */
+#novnc_container,
+#novnc_container canvas,
+#screen_container,
+#screen_container canvas,
+#screen_container .screen-text {
+    cursor: none;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Minimalist pass — flatter surfaces, calmer chrome.
+   Colors/shadows only: no layout dimensions change.
+   ═══════════════════════════════════════════════════════════ */
+body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+.os-card,
+.cloud-provider-card,
+.drawer .field,
+.preset-row .btn,
+.profile-pill,
+.chip-btn {
+    box-shadow: none;
+}
+
+.advanced-details {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: rgba(255, 255, 255, 0.02);
+    padding: 0.55rem 0.85rem;
+    margin: 0.65rem 0;
+}
+
+.advanced-details > summary {
+    cursor: pointer;
+    list-style: none;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    user-select: none;
+}
+
+.advanced-details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.advanced-details > summary::before {
+    content: "▸ ";
+    color: var(--focus);
+}
+
+.advanced-details[open] > summary::before {
+    content: "▾ ";
+}
+
+.advanced-details[open] > summary {
+    color: var(--fg);
+    margin-bottom: 0.55rem;
+}
+
+.advanced-details[open] {
+    padding-bottom: 0.85rem;
+}
+
+/* ============================================================
+   Dashboard shell: side navigation + view pages (IA redesign)
+   ============================================================ */
+.shell-body {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    min-height: 0;
+    overflow: hidden;
+}
+.side-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 10px;
+    background: #101317;
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+}
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: #8b93a7;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+}
+.nav-item:hover {
+    background: #181c23;
+    color: #e8ecf5;
+}
+.nav-item.is-active {
+    background: #232a35;
+    color: #fff;
+    box-shadow: inset 2px 0 0 #3b82f6;
+}
+.nav-ico {
+    width: 18px;
+    text-align: center;
+    opacity: 0.9;
+}
+.shell-col {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) 28px;
+    min-height: 0;
+    overflow: hidden;
+}
+.views {
+    min-height: 0;
+    overflow: auto;
+    background: var(--bg);
+}
+.view {
+    display: none;
+}
+.view.is-active {
+    display: block;
+}
+.view-heading {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: #e8ecf5;
+}
+.viewport.view.is-active {
+    display: flex;
+}
+
+/* Overview: static status cards */
+.overview-status {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    padding: 18px 20px 6px;
+}
+.ov-card {
+    background: #14171c;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+}
+.ov-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #8b93a7;
+    text-transform: uppercase;
+}
+.ov-value {
+    margin-top: 6px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #e8ecf5;
+}
+.view-inner {
+    padding: 18px 20px;
+}
+.view .settings-section,
+.view .settings-field {
+    margin-bottom: 14px;
+}
+
+/* Compact side nav on small screens */
+@media (max-width: 980px) {
+    .side-nav {
+        padding: 10px 6px;
+    }
+    .nav-label {
+        display: none;
+    }
+    .nav-item {
+        justify-content: center;
+        padding: 10px;
+    }
+    .nav-ico {
+        width: auto;
+        font-size: 15px;
     }
 }

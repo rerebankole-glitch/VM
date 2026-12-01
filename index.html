@@ -40,6 +40,20 @@
     </div>
 
     <div class="shell" id="app-shell">
+        <nav class="side-nav" aria-label="Dashboard sections">
+            <button type="button" class="nav-item is-active" data-nav="overview" aria-current="page"><span class="nav-ico" aria-hidden="true">🏠</span><span class="nav-label">Overview</span></button>
+            <button type="button" class="nav-item" data-nav="console"><span class="nav-ico" aria-hidden="true">🖥️</span><span class="nav-label">Console</span></button>
+            <button type="button" class="nav-item" data-nav="os"><span class="nav-ico" aria-hidden="true">💿</span><span class="nav-label">Operating Systems</span></button>
+            <button type="button" class="nav-item" data-nav="performance"><span class="nav-ico" aria-hidden="true">⚡</span><span class="nav-label">Performance</span></button>
+            <button type="button" class="nav-item" data-nav="storage"><span class="nav-ico" aria-hidden="true">🗄️</span><span class="nav-label">Storage</span></button>
+            <button type="button" class="nav-item" data-nav="bootmedia"><span class="nav-ico" aria-hidden="true">📀</span><span class="nav-label">Boot &amp; Media</span></button>
+            <button type="button" class="nav-item" data-nav="networking"><span class="nav-ico" aria-hidden="true">🌐</span><span class="nav-label">Networking</span></button>
+            <button type="button" class="nav-item" data-nav="snapshots"><span class="nav-ico" aria-hidden="true">📸</span><span class="nav-label">Snapshots</span></button>
+            <button type="button" class="nav-item" data-nav="security"><span class="nav-ico" aria-hidden="true">🔒</span><span class="nav-label">Security</span></button>
+            <button type="button" class="nav-item" data-nav="settings"><span class="nav-ico" aria-hidden="true">⚙️</span><span class="nav-label">Settings</span></button>
+        </nav>
+        <div class="shell-col">
+
         <!-- Sleek 52px Glassmorphic Top Header (Zero Overflow) -->
         <header class="topbar">
             <div class="topbar-left">
@@ -95,15 +109,23 @@
         </header>
 
         <!-- Full-Stage Display Viewport -->
-        <main class="viewport" id="viewport" tabindex="-1" aria-label="Virtual machine display">
-            <!-- Dismissible Alert Banner -->
-            <div class="alert-banner" id="alert-banner" role="alert" hidden>
+                    <div class="views">
+            <div class="alert-holder"><div class="alert-banner" id="alert-banner" role="alert" hidden>
                 <span class="alert-text" id="alert-text"></span>
                 <button type="button" class="btn btn-ghost btn-xs" id="btn-dismiss-alert" aria-label="Dismiss message">Dismiss</button>
             </div>
 
-            <!-- Spacious 2-Column Bento Workstation Launch Card (Zero Overlap!) -->
-            <section class="launch-card" id="idle-card" aria-label="Launch virtual machine">
+            
+            </div>
+            <section class="view is-active" data-view="overview">
+<h2 class="view-title">Overview</h2>
+                <div class="overview-status">
+                    <div class="ov-card"><div class="k">Workstation</div><div class="v">FusionOS · Owner Locked</div></div>
+                    <div class="ov-card"><div class="k">Cloud backend</div><div class="v">Render 750 h/mo · Codespaces 16 GB</div></div>
+                    <div class="ov-card"><div class="k">Emulation</div><div class="v">v86_64 Turbo JIT · 16 GB · 256 MB GPU</div></div>
+                    <div class="ov-card"><div class="k">Save vault</div><div class="v">Supabase · manual Save VM</div></div>
+                </div>
+<section class="launch-card" id="idle-card" aria-label="Launch virtual machine">
                 <div class="bento-grid">
                     <!-- Left Column: Operating System Selection & Specs -->
                     <div class="bento-col bento-os-col">
@@ -142,9 +164,7 @@
                             <div class="boot-bar-head">
                                 <span class="boot-profile-label" id="boot-profile-heading">WASM Hardware Power</span>
                                 <div class="hw-quick-pills">
-                                    <button type="button" class="mini-pill" id="btn-hero-balanced" title="3 GB RAM + 128 MB SVGA VRAM + 16 GB SSD">3 GB Snap</button>
-                                    <button type="button" class="mini-pill" id="btn-hero-overdrive" title="8 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD">Overdrive Max</button>
-                                    <button type="button" class="mini-pill" id="btn-hero-max" title="16 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD + JIT — absolute architectural ceiling">16 GB Absolute Max</button>
+                                    <button type="button" class="mini-pill" id="btn-hero-best" title="8 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD + Turbo JIT — the best free-forever configuration">✨ Best Settings</button>
                                 </div>
                             </div>
                             <div class="boot-profile-pills" id="boot-profile-pills" role="radiogroup" aria-label="antiX boot profile"></div>
@@ -225,6 +245,11 @@
                 </div>
             </section>
 
+            
+            </section>
+<main class="viewport view" data-view="console" id="viewport" tabindex="-1" aria-label="Virtual machine display">
+            <!-- Dismissible Alert Banner -->
+            <!-- Spacious 2-Column Bento Workstation Launch Card (Zero Overlap!) -->
             <!-- Streaming / Boot Progress Pill -->
             <div class="boot-overlay" id="loading-overlay" hidden aria-live="polite">
                 <div class="boot-overlay-row">
@@ -253,90 +278,48 @@
             <div id="fusion_container" class="fusion-stage" hidden></div>
         </main>
 
-        <!-- Minimal 28px Monospace Telemetry Bar -->
-        <footer class="statusbar" aria-label="Virtual machine telemetry">
-            <div class="status-left">
-                <span class="capture-chip" id="capture-pill" data-captured="false">Private Owner Workstation · Ready</span>
-            </div>
-            <div class="status-metrics">
-                <span title="CPU status" id="metric-cpu">CPU —</span>
-                <span class="sep" aria-hidden="true">·</span>
-                <span title="Memory quota" id="metric-ram">RAM 16 GB</span>
-                <span class="sep" aria-hidden="true">·</span>
-                <span title="Persistent storage" id="metric-ssd">Vault Ready</span>
-                <span class="sep" aria-hidden="true">·</span>
-                <span title="Active transport" id="metric-stream">Idle</span>
-                <span class="sep" aria-hidden="true">·</span>
-                <span title="Display resolution" id="metric-display">HiDPI</span>
-                <span class="sep" aria-hidden="true">·</span>
-                <span title="Save status" id="metric-save">Manual Save</span>
-                <span class="sep" aria-hidden="true">·</span>
-                <span title="Session uptime" id="metric-uptime">0s</span>
-            </div>
-        </footer>
-
-        <!-- Slide-Over Configuration Drawer -->
-        <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
-        <aside class="drawer" id="settings-drawer" aria-label="Virtual machine configuration" hidden>
-            <header class="drawer-header">
-                <h2>Workstation Security &amp; Hardware</h2>
-                <button type="button" class="btn btn-ghost btn-xs" id="btn-close-drawer" aria-label="Close configuration">Esc</button>
-            </header>
-
-            <div class="drawer-body">
-                <!-- Section A: Owner Password & Private Lock -->
-                <section class="panel-group">
-                    <div class="group-head">
-                        <h3>Owner Password Security</h3>
-                        <span class="group-meta">PBKDF2 + HMAC</span>
+                    <section class="view" data-view="os">
+<h2 class="view-title">Operating Systems — Windows, macOS &amp; Linux</h2>
+<!-- Section 6: OS Compatibility Matrix & Hardware Ceilings -->
+                <details class="panel-group details-group" id="os-guide-section">
+                    <summary>Supported Operating Systems &amp; <code>v86_64</code> Limits</summary>
+                    <div class="details-content">
+                        <p class="field-hint">What operating systems can boot in this emulator and the exact architectural ceilings of <code>v86_64</code>:</p>
+                        <div class="os-matrix-list" id="os-matrix-list"></div>
+                        <span class="sub-label">Verified Hardware Ceilings</span>
+                        <div class="os-matrix-list" id="hw-ceilings-list"></div>
                     </div>
-                    <div class="grid-2">
-                        <div class="field">
-                            <label for="owner-old-password">Current Password</label>
-                            <input id="owner-old-password" type="password" placeholder="Current password" autocomplete="current-password">
-                        </div>
-                        <div class="field">
-                            <label for="owner-new-password">New Password</label>
-                            <input id="owner-new-password" type="password" placeholder="New password (4+ chars)" autocomplete="new-password">
-                        </div>
-                    </div>
-                    <div class="row-actions">
-                        <button type="button" class="btn btn-xs btn-save" id="btn-change-owner-password">Update Owner Password</button>
-                        <button type="button" class="btn btn-xs btn-danger-outline" id="btn-drawer-lock">Lock Website Now</button>
-                    </div>
-                </section>
+                </details>
 
-                <!-- Section 0: Instant Saved VM & Cloud Vault -->
-                <section class="panel-group">
-                    <div class="group-head">
-                        <h3>Saved VM &amp; Cloud Vault</h3>
-                        <span class="group-meta" id="autosave-badge">Supabase Vault</span>
-                    </div>
-
-                    <div class="field" style="margin-bottom: 8px;">
-                        <label for="novnc-save-key-input">Cloud Save Key (Shared between Render, Codespaces &amp; FusionOS)</label>
-                        <div class="inline-field">
-                            <input id="novnc-save-key-input" type="text" spellcheck="false" autocomplete="off" placeholder="axvm_...">
-                            <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-save-key">Copy</button>
-                        </div>
-                    </div>
-
-                    <label class="toggle-row">
-                        <input type="checkbox" id="chk-autosave-vm" checked>
-                        <span>Auto-save offline WASM VM on Pause/Power Off (Cloud &amp; FusionOS save manually via <strong>Save VM</strong>)</span>
-                    </label>
-                    <label class="toggle-row">
-                        <input type="checkbox" id="chk-autoresume-visit">
-                        <span>Auto-boot right into OS immediately after unlocking website</span>
-                    </label>
-                </section>
-
-                <!-- Section 1: CPU, Memory & GPU Overdrive -->
+                
+            </section>
+            <section class="view" data-view="performance">
+<h2 class="view-title">Performance — CPU, RAM &amp; GPU</h2>
+<!-- Section 1: CPU, Memory & GPU Overdrive -->
                 <section class="panel-group">
                     <div class="group-head">
                         <h3>WASM CPU, RAM &amp; GPU Overdrive</h3>
                         <span class="group-meta" id="mem64-badge">Checking mem64…</span>
                     </div>
+
+                    <div class="os-card" id="best-settings-card">
+                        <div class="os-card-head">
+                            <span class="os-card-title">✨ Best Settings</span>
+                            <span class="os-status" data-tone="ok">Active</span>
+                        </div>
+                        <div class="os-card-notes" id="best-settings-notes">Turbo JIT · 8 GB Memory64 · 256 MB GPU · 64 GB SSD · ACPI on</div>
+                    </div>
+
+                    <div class="os-card" id="gpu-emu-card">
+                        <div class="os-card-head">
+                            <span class="os-card-title">GPU Emulator</span>
+                            <span class="os-status" data-tone="ok" id="gpu-emu-mode">Bochs SVGA</span>
+                        </div>
+                        <div class="os-card-notes" id="gpu-emu-notes">256 MB VRAM · 2560×1600×32bpp linear framebuffer · optional VirtIO-GPU 2D (WebGPU)</div>
+                    </div>
+
+                    <details class="advanced-details">
+                        <summary>Advanced tuning — presets, CPU, RAM, GPU &amp; boot</summary>
 
                     <div class="preset-row">
                         <button type="button" class="btn btn-xs" id="btn-preset-balanced">3 GB Max Snap</button>
@@ -364,21 +347,18 @@
                             <select id="vga-select"></select>
                         </div>
 
-                        <div class="os-card" id="gpu-emu-card">
-                            <div class="os-card-head">
-                                <span class="os-card-title">GPU Emulator</span>
-                                <span class="os-status" data-tone="ok" id="gpu-emu-mode">Bochs SVGA</span>
-                            </div>
-                            <div class="os-card-notes" id="gpu-emu-notes">256 MB VRAM · 2560×1600×32bpp linear framebuffer · optional VirtIO-GPU 2D (WebGPU)</div>
+                        
+
+                        <div class="field">
+                            <label for="ram-select">Guest RAM (up to 16 GB)</label>
+                            <select id="ram-select"></select>
                         </div>
 
                         <div class="field">
-                            <label for="scale-filter-select">Display scaling filter</label>
-                            <select id="scale-filter-select">
-                                <option value="auto">Smooth Bilinear (HiDPI)</option>
-                                <option value="pixelated">Crisp Nearest-Neighbor</option>
-                            </select>
+                            <label for="vga-select">SVGA Video RAM (up to 256 MB)</label>
+                            <select id="vga-select"></select>
                         </div>
+
 
                         <div class="field">
                             <label for="cpuid-level-select">CPUID leaf ceiling</label>
@@ -400,18 +380,59 @@
                             <input type="checkbox" id="chk-virtio-balloon" checked>
                             <span>Enable VirtIO Dynamic Memory Balloon (<code>1AF4:1045</code>)</span>
                         </label>
-                        <label class="toggle-row">
-                            <input type="checkbox" id="chk-enable-audio" checked>
-                            <span>Enable SoundBlaster 16 DSP &amp; PIT WebAudio synthesizer</span>
-                        </label>
+                        
                         <label class="toggle-row">
                             <input type="checkbox" id="chk-virtio-gpu">
                             <span>Replace Bochs 256 MB SVGA with VirtIO-GPU 2D (WebGPU)</span>
                         </label>
                     </div>
+                    </details>
                 </section>
 
-                <!-- Section 2: ISO Media & Direct Kernel Boot -->
+                
+            </section>
+            <section class="view" data-view="storage">
+<h2 class="view-title">Storage — Virtual SSD &amp; Shared Files</h2>
+<!-- Section 3: Persistent Sparse SSD & VirtIO-9P Shared Folder -->
+                <section class="panel-group">
+                    <div class="group-head">
+                        <h3>Persistent SSD (<code>/dev/sda</code>) &amp; 9P Share</h3>
+                        <span class="group-meta" id="ssd-usage-label">0 B used</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="disk-size-select">Virtual SSD capacity (up to 64 GB sparse)</label>
+                        <select id="disk-size-select"></select>
+                    </div>
+
+                    <div class="row-actions">
+                        <button type="button" class="btn btn-xs" id="btn-export-ssd">Export .img</button>
+                        <button type="button" class="btn btn-xs btn-danger-outline" id="btn-wipe-ssd">Wipe SSD</button>
+                    </div>
+
+                    <div class="subsection">
+                        <label class="toggle-row">
+                            <input type="checkbox" id="chk-enable-9p" checked>
+                            <span>Enable VirtIO-9P Shared Host Folder (<code>mount -t 9p host9p /mnt</code>)</span>
+                        </label>
+                        <div class="row-actions">
+                            <label class="btn btn-xs file-btn" for="shared-file-input">
+                                Push File to 9P
+                                <input id="shared-file-input" type="file" hidden>
+                            </label>
+                            <div class="inline-input inline-compact">
+                                <input id="shared-read-input" type="text" placeholder="/hello.txt" spellcheck="false">
+                                <button type="button" class="btn btn-xs" id="btn-pull-9p" disabled>Pull 9P</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                
+            </section>
+            <section class="view" data-view="bootmedia">
+<h2 class="view-title">Boot &amp; Media — ISO, Kernel &amp; Boot Options</h2>
+<!-- Section 2: ISO Media & Direct Kernel Boot -->
                 <section class="panel-group">
                     <div class="group-head">
                         <h3>Boot Media &amp; Kernel</h3>
@@ -481,42 +502,11 @@
                     </div>
                 </section>
 
-                <!-- Section 3: Persistent Sparse SSD & VirtIO-9P Shared Folder -->
-                <section class="panel-group">
-                    <div class="group-head">
-                        <h3>Persistent SSD (<code>/dev/sda</code>) &amp; 9P Share</h3>
-                        <span class="group-meta" id="ssd-usage-label">0 B used</span>
-                    </div>
-
-                    <div class="field">
-                        <label for="disk-size-select">Virtual SSD capacity (up to 64 GB sparse)</label>
-                        <select id="disk-size-select"></select>
-                    </div>
-
-                    <div class="row-actions">
-                        <button type="button" class="btn btn-xs" id="btn-export-ssd">Export .img</button>
-                        <button type="button" class="btn btn-xs btn-danger-outline" id="btn-wipe-ssd">Wipe SSD</button>
-                    </div>
-
-                    <div class="subsection">
-                        <label class="toggle-row">
-                            <input type="checkbox" id="chk-enable-9p" checked>
-                            <span>Enable VirtIO-9P Shared Host Folder (<code>mount -t 9p host9p /mnt</code>)</span>
-                        </label>
-                        <div class="row-actions">
-                            <label class="btn btn-xs file-btn" for="shared-file-input">
-                                Push File to 9P
-                                <input id="shared-file-input" type="file" hidden>
-                            </label>
-                            <div class="inline-input inline-compact">
-                                <input id="shared-read-input" type="text" placeholder="/hello.txt" spellcheck="false">
-                                <button type="button" class="btn btn-xs" id="btn-pull-9p" disabled>Pull 9P</button>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-
-                <!-- Section 4: Networking -->
+                
+            </section>
+            <section class="view" data-view="networking">
+<h2 class="view-title">Networking — Adapters &amp; Relay</h2>
+<!-- Section 4: Networking -->
                 <section class="panel-group">
                     <div class="group-head">
                         <h3>Networking</h3>
@@ -542,8 +532,13 @@
                     </div>
                     <p class="field-hint" id="net-mode-hint"></p>
                 </section>
+                
 
-                <!-- Section 5: Snapshots -->
+                
+            </section>
+            <section class="view" data-view="snapshots">
+<h2 class="view-title">Snapshots — Save, Restore &amp; Export</h2>
+<!-- Section 5: Snapshots -->
                 <section class="panel-group">
                     <div class="group-head">
                         <h3>WASM Machine Snapshots</h3>
@@ -565,18 +560,79 @@
                     <ul class="snapshot-list" id="snapshot-list"></ul>
                 </section>
 
-                <!-- Section 6: OS Compatibility Matrix & Hardware Ceilings -->
-                <details class="panel-group details-group" id="os-guide-section">
-                    <summary>Supported Operating Systems &amp; <code>v86_64</code> Limits</summary>
-                    <div class="details-content">
-                        <p class="field-hint">What operating systems can boot in this emulator and the exact architectural ceilings of <code>v86_64</code>:</p>
-                        <div class="os-matrix-list" id="os-matrix-list"></div>
-                        <span class="sub-label">Verified Hardware Ceilings</span>
-                        <div class="os-matrix-list" id="hw-ceilings-list"></div>
+                
+            </section>
+            <section class="view" data-view="security">
+<h2 class="view-title">Security — Password &amp; Cloud Vault</h2>
+<!-- Section A: Owner Password & Private Lock -->
+                <section class="panel-group">
+                    <div class="group-head">
+                        <h3>Owner Password Security</h3>
+                        <span class="group-meta">PBKDF2 + HMAC</span>
                     </div>
-                </details>
+                    <div class="grid-2">
+                        <div class="field">
+                            <label for="owner-old-password">Current Password</label>
+                            <input id="owner-old-password" type="password" placeholder="Current password" autocomplete="current-password">
+                        </div>
+                        <div class="field">
+                            <label for="owner-new-password">New Password</label>
+                            <input id="owner-new-password" type="password" placeholder="New password (4+ chars)" autocomplete="new-password">
+                        </div>
+                    </div>
+                    <div class="row-actions">
+                        <button type="button" class="btn btn-xs btn-save" id="btn-change-owner-password">Update Owner Password</button>
+                        <button type="button" class="btn btn-xs btn-danger-outline" id="btn-drawer-lock">Lock Website Now</button>
+                    </div>
+                </section>
 
-                <!-- Section 7: Serial Console & Event Log -->
+                <!-- Section 0: Instant Saved VM & Cloud Vault -->
+                <section class="panel-group">
+                    <div class="group-head">
+                        <h3>Saved VM &amp; Cloud Vault</h3>
+                        <span class="group-meta" id="autosave-badge">Supabase Vault</span>
+                    </div>
+
+                    <div class="field" style="margin-bottom: 8px;">
+                        <label for="novnc-save-key-input">Cloud Save Key (Shared between Render, Codespaces &amp; FusionOS)</label>
+                        <div class="inline-field">
+                            <input id="novnc-save-key-input" type="text" spellcheck="false" autocomplete="off" placeholder="axvm_...">
+                            <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-save-key">Copy</button>
+                        </div>
+                    </div>
+
+                    <label class="toggle-row">
+                        <input type="checkbox" id="chk-autosave-vm" checked>
+                        <span>Auto-save offline WASM VM on Pause/Power Off (Cloud &amp; FusionOS save manually via <strong>Save VM</strong>)</span>
+                    </label>
+                    <label class="toggle-row">
+                        <input type="checkbox" id="chk-autoresume-visit">
+                        <span>Auto-boot right into OS immediately after unlocking website</span>
+                    </label>
+                </section>
+
+                
+            </section>
+            <section class="view" data-view="settings">
+<h2 class="view-title">Settings — Display, Audio &amp; Controls</h2>
+                <section class="panel-group">
+                    <div class="group-head"><h3>Display</h3></div>
+                    <div class="field">
+                        <label for="scale-filter-select">Display scaling filter</label>
+                        <select id="scale-filter-select">
+                            <option value="auto">Smooth Bilinear (HiDPI)</option>
+                            <option value="pixelated">Crisp Nearest-Neighbor</option>
+                        </select>
+                    </div>
+                </section>
+                <section class="panel-group">
+                    <div class="group-head"><h3>Audio</h3></div>
+<label class="toggle-row">
+                            <input type="checkbox" id="chk-enable-audio" checked>
+                            <span>Enable SoundBlaster 16 DSP &amp; PIT WebAudio synthesizer</span>
+                        </label>
+                </section>
+<!-- Section 7: Serial Console & Event Log -->
                 <details class="panel-group details-group">
                     <summary>Serial Console (<code>ttyS0</code>) &amp; Diagnostics</summary>
                     <div class="details-content">
@@ -592,7 +648,41 @@
                         <ul class="log-list" id="event-log"></ul>
                     </div>
                 </details>
+            
+            </section>
             </div>
+<!-- Minimal 28px Monospace Telemetry Bar -->
+        <footer class="statusbar" aria-label="Virtual machine telemetry">
+            <div class="status-left">
+                <span class="capture-chip" id="capture-pill" data-captured="false">Private Owner Workstation · Ready</span>
+            </div>
+            <div class="status-metrics">
+                <span title="CPU status" id="metric-cpu">CPU —</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span title="Memory quota" id="metric-ram">RAM 16 GB</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span title="Persistent storage" id="metric-ssd">Vault Ready</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span title="Active transport" id="metric-stream">Idle</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span title="Display resolution" id="metric-display">HiDPI</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span title="Save status" id="metric-save">Manual Save</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span title="Session uptime" id="metric-uptime">0s</span>
+            </div>
+        </footer>
+        </div>
+
+        <!-- Slide-Over Configuration Drawer -->
+        <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+        <aside class="drawer" id="settings-drawer" aria-label="Virtual machine configuration" hidden>
+            <header class="drawer-header">
+                <h2>Workstation Security &amp; Hardware</h2>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-close-drawer" aria-label="Close configuration">Esc</button>
+            </header>
+
+            <div class="drawer-body"></div>
         </aside>
     </div>
 
