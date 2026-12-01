@@ -394,5 +394,28 @@ test("vendored rfb.js exposes fail/close details, server sends no-cache, start s
     );
 
     const startSrc = fs.readFileSync(path.join(ROOT, "cloud-vm/start-container.sh"), "utf8");
-    assert.match(startSrc, /create_connection\(\('127\.0\.0\.1', 5901\)/, "start script must wait for TCP 5901 before serving");
+    // Passive listen check ONLY: a bare TCP connect+close (no RFB handshake)
+    // makes Xtigervnc count a security failure and blacklist 127.0.0.1 —
+    // after that every boot's WebSocket died instantly with close 1006
+    // ("Too many security failures").
+    assert.match(startSrc, /\/proc\/net\/tcp/, "start script must wait for the RFB port via the passive /proc listen table");
+    assert.match(startSrc, /:170D/, "start script must match port 5901 (0x170D) in LISTEN state");
+    assert.doesNotMatch(
+        startSrc,
+        /create_connection/,
+        "start script must never open a bare TCP connection to VNC (triggers the blacklist)",
+    );
+
+    // Same rule for the health/wake readiness probe — it runs on every
+    // /api/health ping (Render checks every few seconds).
+    const vncReadyFn = serverSrc.slice(
+        serverSrc.indexOf("def is_vnc_ready"),
+        serverSrc.indexOf("def read_cgroup_mem"),
+    );
+    assert.match(vncReadyFn, /\/proc\/net\/tcp/, "is_vnc_ready must use the passive /proc listen table");
+    assert.doesNotMatch(
+        vncReadyFn,
+        /create_connection/,
+        "is_vnc_ready must never connect — Xtigervnc blacklists bare connects",
+    );
 });

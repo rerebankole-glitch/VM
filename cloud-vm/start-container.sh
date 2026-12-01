@@ -95,10 +95,29 @@ for _ in $(seq 1 40); do
 done
 
 # The X11 socket can exist before Xtigervnc is accepting RFB connections.
-# Wait for TCP 5901 too, otherwise /api/wake reports ready while the
-# WebSocket still dies with close code 1011 (VNC server unavailable).
+# Wait for LISTEN on TCP 5901 too, otherwise /api/wake reports ready while
+# the WebSocket still dies with close code 1011 (VNC server unavailable).
+# Passive /proc check only — a real connect+close makes Xtigervnc count a
+# security failure and blacklist 127.0.0.1, breaking every future boot.
 for _ in $(seq 1 60); do
-    if python3 -c "import socket; s = socket.create_connection(('127.0.0.1', 5901), 0.2); s.close()" 2>/dev/null; then
+    if python3 -c "
+import sys
+ok = False
+for p in ('/proc/net/tcp', '/proc/net/tcp6'):
+    try:
+        with open(p) as f:
+            next(f, None)
+            for line in f:
+                c = line.split()
+                if len(c) > 3 and c[3] == '0A' and c[1].upper().endswith(':170D'):
+                    ok = True
+                    break
+    except OSError:
+        pass
+    if ok:
+        break
+sys.exit(0 if ok else 1)
+" 2>/dev/null; then
         break
     fi
     sleep 0.1

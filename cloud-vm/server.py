@@ -159,11 +159,30 @@ async def proxy_upstream_http(request: web.Request, upstream_base: str) -> web.R
 
 
 def is_vnc_ready() -> bool:
-    try:
-        with socket.create_connection((VNC_HOST, VNC_PORT), timeout=0.25):
-            return True
-    except OSError:
-        return False
+    """Passive RFB readiness: is anything LISTENing on the VNC port?
+
+    Deliberately does NOT open a TCP connection. Xtigervnc counts a
+    connect-then-close (no RFB handshake) as a security failure and
+    blacklists 127.0.0.1 after only a few — every /api/health ping and
+    every wake poll used to do exactly that, so the loopback address was
+    permanently banned and each boot's WebSocket died instantly with
+    close 1006 ('Too many security failures').
+    """
+    port_hex = f"{VNC_PORT:04X}"
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path, encoding="ascii") as f:
+                next(f, None)  # header row
+                for line in f:
+                    parts = line.split()
+                    if len(parts) < 4:
+                        continue
+                    # st == 0A means TCP_LISTEN; match by local port only.
+                    if parts[3] == "0A" and parts[1].upper().endswith(f":{port_hex}"):
+                        return True
+        except OSError:
+            continue
+    return False
 
 
 def read_cgroup_mem() -> dict:
