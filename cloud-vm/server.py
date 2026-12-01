@@ -271,7 +271,7 @@ async def _run_cmd(argv, timeout_s: float):
 async def probe_gpu() -> None:
     """Identify the emulated GPU, then run a short glxgears benchmark."""
     try:
-        code, out = await _run_cmd(["glxinfo", "-B"], timeout=8)
+        code, out = await _run_cmd(["glxinfo", "-B"], 8)
         if code != 0 or "OpenGL renderer" not in out:
             GPU_INFO.update({"ok": False, "probing": False, "note": "GLX unavailable"})
             return
@@ -300,7 +300,7 @@ async def probe_gpu() -> None:
     try:
         # llvmpipe JIT-compiles shaders on first draw under boot load — allow
         # well past the 5 s window before glxgears prints its first FPS line.
-        code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], timeout=16)
+        code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], 16)
         GPU_INFO["benchCode"] = code
         GPU_INFO["benchRaw"] = (out or "")[:240]
         m = re.search(r"([\d.]+)\s+frames in\s+[\d.]+\s+seconds\s*=\s*([\d.]+)\s*FPS", out)
