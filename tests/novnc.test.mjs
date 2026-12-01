@@ -436,3 +436,34 @@ test("vendored rfb.js exposes fail/close details, server sends no-cache, start s
         "is_vnc_ready must never connect — Xtigervnc blacklists bare connects",
     );
 });
+
+test("GPU emulator stack: Mesa llvmpipe cloud GPU + browser GPU card", () => {
+    const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
+    const serverSrc = fs.readFileSync(path.join(ROOT, "cloud-vm/server.py"), "utf8");
+    const fusionSrc = fs.readFileSync(path.join(ROOT, "app/fusion-os.js"), "utf8");
+    const indexSrc = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+    const appSrc = fs.readFileSync(path.join(ROOT, "app/app.js"), "utf8");
+
+    // Cloud image ships the software GPU (GPU hardware emulated on the EPYC cores).
+    assert.match(dockerfile, /libgl1-mesa-dri/, "Dockerfile must install Mesa DRI drivers (llvmpipe)");
+    assert.match(dockerfile, /mesa-utils/, "Dockerfile must install glxinfo/glxgears");
+
+    // Server identifies the emulated GPU and exposes it on /api/health.
+    assert.match(serverSrc, /glxinfo/, "server must probe the GPU via glxinfo");
+    assert.match(serverSrc, /async def probe_gpu/, "server must have a GPU probe");
+    assert.match(serverSrc, /glxgears/, "server must benchmark the emulated GPU with glxgears");
+    assert.match(serverSrc, /"gpu": dict\(GPU_INFO\)/, "health payload must include the gpu object");
+
+    // FusionOS surfaces it in the Task Manager and neofetch.
+    assert.match(fusionSrc, /GPU \(Emulated\)/, "Task Manager must show the GPU card");
+    assert.match(fusionSrc, /info\.gpu/, "telemetry must map the health gpu field");
+    assert.match(fusionSrc, /GPU: \$\{gpuLabel\(hostInfo\)\}/, "neofetch must print the GPU line");
+
+    // Browser WebVM: GPU Emulator card + 16 GB Absolute Max pill.
+    assert.match(indexSrc, /id="gpu-emu-card"/, "Overdrive section must show the GPU Emulator card");
+    assert.match(indexSrc, /id="btn-hero-max"/, "hero must offer the 16 GB Absolute Max pill");
+    assert.match(indexSrc, /Mesa llvmpipe/, "Render card must advertise the emulated GPU");
+    assert.match(appSrc, /dom\.btnHeroMax\.addEventListener\("click", \(\) => applyHardwarePreset\("extreme16"\)\)/,
+        "16 GB pill must apply the extreme16 ceiling preset");
+    assert.match(appSrc, /gpu-emu-mode/, "app must drive the GPU Emulator card");
+});

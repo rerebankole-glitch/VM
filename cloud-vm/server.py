@@ -229,6 +229,86 @@ def ws_log(entry: dict) -> None:
     del WS_LOG[:-24:]
 
 
+# ---------------------------------------------------------------------------
+# GPU emulator: Mesa llvmpipe renders real OpenGL on the EPYC CPU cores, so
+# FusionOS reports a genuine emulated GPU (glxinfo / glxgears work over Xvnc).
+# ---------------------------------------------------------------------------
+GPU_INFO: dict = {
+    "ok": False,
+    "probing": True,
+    "software": True,
+    "renderer": None,
+    "version": None,
+    "fps": None,
+}
+_GPU_ENV = {
+    **os.environ,
+    "DISPLAY": os.environ.get("DISPLAY", ":1"),
+    "LIBGL_ALWAYS_SOFTWARE": "1",
+}
+
+
+async def _run_cmd(argv, timeout: float):
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=_GPU_ENV,
+        )
+    except (FileNotFoundError, OSError):
+        return None, ""
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        try:
+            out, _ = await proc.communicate()
+        except Exception:
+            out = b""
+    return proc.returncode, (out or b"").decode("utf-8", errors="replace")
+
+
+async def probe_gpu() -> None:
+    """Identify the emulated GPU, then run a short glxgears benchmark."""
+    code, out = await _run_cmd(["glxinfo", "-B"], timeout=8)
+    if code != 0 or "OpenGL renderer" not in out:
+        GPU_INFO.update({"ok": False, "probing": False, "note": "GLX unavailable"})
+        return
+    renderer = version = vendor = None
+    for line in out.splitlines():
+        if line.startswith("OpenGL renderer string:"):
+            renderer = line.split(":", 1)[1].strip()
+        elif line.startswith("OpenGL version string:"):
+            version = line.split(":", 1)[1].strip()
+        elif line.startswith("OpenGL vendor string:"):
+            vendor = line.split(":", 1)[1].strip()
+    GPU_INFO.update(
+        {
+            "ok": True,
+            "probing": False,
+            "renderer": renderer or "Mesa llvmpipe",
+            "version": version,
+            "vendor": vendor,
+            "software": "llvmpipe" in (renderer or "").lower() or "softpipe" in (renderer or "").lower(),
+            "cores": os.cpu_count() or 1,
+        }
+    )
+    code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], timeout=9)
+    m = re.search(r"([\d.]+)\s+frames in\s+[\d.]+\s+seconds\s*=\s*([\d.]+)\s*FPS", out)
+    if m:
+        GPU_INFO["frames"] = int(float(m.group(1)))
+        GPU_INFO["fps"] = float(m.group(2))
+
+
+async def _probe_gpu_later() -> None:
+    await asyncio.sleep(2)
+    try:
+        await probe_gpu()
+    except Exception:
+        GPU_INFO.update({"ok": False, "probing": False})
+
+
 def read_host_specs() -> dict:
     cores = os.cpu_count() or 2
     cpu_model = "x86_64 Native Server CPU"
@@ -288,6 +368,7 @@ def read_host_specs() -> dict:
         "diskUsedGB": round(max(0.0, disk_total_gb - disk_free_gb), 1),
         "loadavg": loadavg,
         "uptimeSeconds": round(time.time() - BOOTED_AT, 1),
+        "gpu": dict(GPU_INFO),
         "wsLog": list(WS_LOG),
     }
 
@@ -821,11 +902,13 @@ def create_app() -> web.Application:
 
     async def _start_guard(a: web.Application) -> None:
         a["detectorGuard"] = asyncio.create_task(_detector_guard(a))
+        a["gpuProbe"] = asyncio.create_task(_probe_gpu_later())
 
     async def _stop_guard(a: web.Application) -> None:
-        task = a.get("detectorGuard")
-        if task is not None:
-            task.cancel()
+        for key in ("detectorGuard", "gpuProbe"):
+            task = a.get(key)
+            if task is not None:
+                task.cancel()
 
     app.on_startup.append(_start_guard)
     app.on_cleanup.append(_stop_guard)

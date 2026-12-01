@@ -69,6 +69,24 @@ const APPS = [
     { id: "settings", name: "System Settings", short: "Settings", icon: "⚙️", accent: "#ec4899", desc: "Wallpapers, Dock & Layout" },
 ];
 
+function gpuLabel(hostInfo) {
+    const g = hostInfo?.gpu;
+    if (g?.ok && g.renderer) return g.renderer;
+    if (hostInfo?.online) return g?.probing ? "Mesa llvmpipe · probing…" : "Mesa llvmpipe (software)";
+    return "Bochs SVGA · WebVM Emulator";
+}
+
+function gpuSub(hostInfo) {
+    const g = hostInfo?.gpu;
+    if (g?.ok) {
+        const fps = g.fps != null ? ` · glxgears ${g.fps} FPS` : "";
+        const cores = g.cores ? ` on ${g.cores} CPU cores` : "";
+        return `GPU hardware emulated on CPU${cores}${fps}`;
+    }
+    if (hostInfo?.online) return "OpenGL software GPU (Mesa llvmpipe)";
+    return "256 MB VRAM · up to 2560×1600";
+}
+
 function buildNeofetch(hostInfo) {
     const cpu = hostInfo?.cpuModel
         ? `${hostInfo.cpuModel} (${hostInfo.cpus || 8} cores)`
@@ -86,6 +104,7 @@ function buildNeofetch(hostInfo) {
         "        ▀▀▀▀▀▀▀▀▀▀▀▀▀          DE: AquaMenu + Win11 Snap + Dock",
         `                               CPU: ${cpu}`,
         `                               Memory: ${ram}`,
+        `                               GPU: ${gpuLabel(hostInfo)}`,
         `                               Backend: ${mode}`,
     ].join("\n");
 }
@@ -299,6 +318,7 @@ export class FusionOsEngine extends EventTarget {
                         ramUsedMB: info.ramUsedMB || 768,
                         diskTotalGB: info.diskTotalGB || 64,
                         diskUsedGB: info.diskUsedGB || 8,
+                        gpu: info.gpu || null,
                     };
                 }
             } else {
@@ -1022,6 +1042,11 @@ export class FusionOsEngine extends EventTarget {
                     <div class="fusion-mon-label">Memory Usage (${ramPct}%)</div>
                     <div class="fusion-mon-bar"><div style="width:${ramPct}%"></div></div>
                     <div class="fusion-mon-sub">${h.ramUsedMB || 820} MB / ${h.ramTotalMB || 16384} MB</div>
+                </div>
+                <div class="fusion-mon-card">
+                    <div class="fusion-mon-label">GPU (Emulated)</div>
+                    <div class="fusion-mon-val">${escapeHtml(gpuLabel(h))}</div>
+                    <div class="fusion-mon-sub">${escapeHtml(gpuSub(h))}</div>
                 </div>
             </div>
             <div class="fusion-mon-procs">

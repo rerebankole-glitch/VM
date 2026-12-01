@@ -160,6 +160,9 @@ const dom = {
     bootProfileHeading: $("boot-profile-heading"),
     btnHeroBalanced: $("btn-hero-balanced"),
     btnHeroOverdrive: $("btn-hero-overdrive"),
+    btnHeroMax: $("btn-hero-max"),
+    gpuEmuMode: $("gpu-emu-mode"),
+    gpuEmuNotes: $("gpu-emu-notes"),
     bootProfilePills: $("boot-profile-pills"),
     sourceIndicator: $("source-indicator"),
     turboCacheBadge: $("turbo-cache-badge"),
@@ -1026,6 +1029,15 @@ function syncUiFromState() {
     dom.bootProfilePills.hidden = isCustomOs || isFusionOs;
     dom.btnHeroBalanced.dataset.active = String(state.memoryMB === 3072 && state.vgaMB >= 128);
     dom.btnHeroOverdrive.dataset.active = String(state.memoryMB >= 8192 && state.vgaMB === 256);
+    if (dom.btnHeroMax) {
+        dom.btnHeroMax.dataset.active = String(state.memoryMB >= 16384 && state.vgaMB === 256);
+    }
+    if (dom.gpuEmuMode) {
+        dom.gpuEmuMode.textContent = state.virtioGpu ? "VirtIO-GPU 2D (WebGPU)" : "Bochs SVGA";
+        dom.gpuEmuNotes.textContent = state.virtioGpu
+            ? `${state.vgaMB} MB VRAM · VirtIO-GPU 2D accelerated by host WebGPU · paravirtual PCI`
+            : `${state.vgaMB} MB VRAM · 2560×1600×32bpp LFB @ 0xE0000000 · optional VirtIO-GPU 2D (WebGPU)`;
+    }
 
     const modeBadge = isFusionOs
         ? "Win 11 + macOS + Linux Hybrid"
@@ -2737,6 +2749,7 @@ function bindEvents() {
     dom.btnPresetExtreme.addEventListener("click", () => applyHardwarePreset("extreme16"));
     dom.btnHeroBalanced.addEventListener("click", () => applyHardwarePreset("balanced"));
     dom.btnHeroOverdrive.addEventListener("click", () => applyHardwarePreset("overdrive"));
+    dom.btnHeroMax.addEventListener("click", () => applyHardwarePreset("extreme16"));
 
     dom.quickIsoInput.addEventListener("change", (e) => attachLocalFile(e.target.files?.[0]));
     dom.drawerFileInput.addEventListener("change", (e) => attachLocalFile(e.target.files?.[0]));

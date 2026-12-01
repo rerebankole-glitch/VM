@@ -30,6 +30,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     dbus-x11 \
     x11-xserver-utils \
+    libgl1-mesa-dri \
+    libglx-mesa0 \
+    libgl1 \
+    mesa-utils \
     fonts-dejavu-core \
     sudo \
     tar \

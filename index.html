@@ -144,6 +144,7 @@
                                 <div class="hw-quick-pills">
                                     <button type="button" class="mini-pill" id="btn-hero-balanced" title="3 GB RAM + 128 MB SVGA VRAM + 16 GB SSD">3 GB Snap</button>
                                     <button type="button" class="mini-pill" id="btn-hero-overdrive" title="8 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD">Overdrive Max</button>
+                                    <button type="button" class="mini-pill" id="btn-hero-max" title="16 GB Memory64 RAM + 256 MB SVGA VRAM + 64 GB SSD + JIT — absolute architectural ceiling">16 GB Absolute Max</button>
                                 </div>
                             </div>
                             <div class="boot-profile-pills" id="boot-profile-pills" role="radiogroup" aria-label="antiX boot profile"></div>
@@ -164,7 +165,7 @@
                                         <span class="cloud-card-name">Render Cloud</span>
                                         <span class="cloud-hours-pill" data-tone="emerald">750 hrs / mo Free</span>
                                     </div>
-                                    <div class="cloud-card-meta">Self-wakes automatically on Boot · GitHub Codespace NOT required</div>
+                                    <div class="cloud-card-meta">Self-wakes automatically on Boot · GitHub Codespace NOT required · GPU: Mesa llvmpipe (emulated on CPU)</div>
                                 </button>
 
                                 <button type="button" class="cloud-provider-card" id="btn-provider-codespace" data-provider="codespace" role="radio" aria-checked="false">
@@ -361,6 +362,14 @@
                         <div class="field">
                             <label for="vga-select">SVGA Video RAM (up to 256 MB)</label>
                             <select id="vga-select"></select>
+                        </div>
+
+                        <div class="os-card" id="gpu-emu-card">
+                            <div class="os-card-head">
+                                <span class="os-card-title">GPU Emulator</span>
+                                <span class="os-status" data-tone="ok" id="gpu-emu-mode">Bochs SVGA</span>
+                            </div>
+                            <div class="os-card-notes" id="gpu-emu-notes">256 MB VRAM · 2560×1600×32bpp linear framebuffer · optional VirtIO-GPU 2D (WebGPU)</div>
                         </div>
 
                         <div class="field">
