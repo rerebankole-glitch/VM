@@ -233,6 +233,7 @@ test("NoVncEngine wakes/auto-restores on start, saves manually on demand, and di
     const started = await engine.start({
         endpointUrl: "demo-user/antix-16gb",
         saveKey: "vmk-0123456789abcdef0123456789abcdef",
+        ownerToken: "axtok_test_owner",
         autoRestore: true,
     });
 
@@ -259,4 +260,139 @@ test("NoVncEngine wakes/auto-restores on start, saves manually on demand, and di
 
     await engine.stop();
     assert.equal(engine.state, "stopped");
+});
+
+test("NoVncEngine refuses to boot a gated Cloud endpoint without an owner token", async () => {
+    let fetches = 0;
+    const engine = new NoVncEngine({
+        container: { innerHTML: "", querySelector: () => null, hidden: false },
+        fetchImpl: async () => {
+            fetches += 1;
+            throw new Error("must not wake before the owner gate passes");
+        },
+    });
+
+    await assert.rejects(
+        () => engine.start({ endpointUrl: "https://antix-novnc-vm.onrender.com" }),
+        (err) => err.code === "OWNER_AUTH_REQUIRED",
+    );
+    assert.equal(fetches, 0, "pre-check must run before any wake request");
+    assert.equal(engine.state, "error", "failed pre-check must not stick in starting");
+    assert.equal(engine.isActive, false, "failed pre-check must not block a retry");
+});
+
+test("NoVncEngine wake failures reset state to error so Boot can be retried", async () => {
+    const engine = new NoVncEngine({
+        container: { innerHTML: "", querySelector: () => null, hidden: false },
+        fetchImpl: async () => new Response(
+            JSON.stringify({ ok: false, error: "Owner password required." }),
+            { status: 401, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+
+    await assert.rejects(
+        () => engine.start({
+            endpointUrl: "https://antix-novnc-vm.onrender.com",
+            ownerToken: "axtok_expired_session",
+        }),
+        (err) => err.code === "OWNER_AUTH_REQUIRED",
+    );
+    assert.equal(engine.state, "error", "wake throw must move state off starting");
+    assert.equal(engine.isActive, false, "isActive must be false so bootNoVncMachine can retry");
+});
+
+test("NoVncEngine throws CLOUD_WAKE_FAILED instead of a generic WebSocket error when wake never succeeds", async () => {
+    const engine = new NoVncEngine({
+        container: { innerHTML: "", querySelector: () => null, hidden: false },
+        fetchImpl: async () => new Response(
+            JSON.stringify({ ok: false, error: "container not ready" }),
+            { status: 503, headers: { "Content-Type": "application/json" } },
+        ),
+        wakeRetryDelayMs: 2,
+    });
+
+    await assert.rejects(
+        () => engine.start({
+            endpointUrl: "https://antix-novnc-vm.onrender.com",
+            ownerToken: "axtok_valid_but_wake_fails",
+            connectTimeoutMs: 500,
+        }),
+        (err) => err.code === "CLOUD_WAKE_FAILED" && /did not respond to \/api\/wake/.test(err.message),
+    );
+    assert.equal(engine.state, "error");
+});
+
+test("NoVncEngine surfaces the RFB close code/reason when the WebSocket dies before connect", async () => {
+    const fakeContainer = { innerHTML: "", querySelector: () => null, hidden: false };
+    const rfbFactory = () => {
+        const listeners = new Map();
+        const rfb = {
+            scaleViewport: false,
+            resizeSession: false,
+            clipViewport: false,
+            qualityLevel: 0,
+            compressionLevel: 0,
+            addEventListener(type, fn) {
+                listeners.set(type, fn);
+            },
+            emit(type, detail = {}) {
+                listeners.get(type)?.({ detail });
+            },
+            focus() {},
+            disconnect() {
+                this.emit("disconnect", { clean: true });
+            },
+        };
+        // Server closes with 1011 before the RFB handshake completes.
+        setTimeout(() => {
+            rfb.emit("disconnect", {
+                clean: false,
+                reason: "Connection closed (code: 1011, reason: VNC server unavailable)",
+                code: 1011,
+                closeReason: "VNC server unavailable",
+            });
+        }, 5);
+        return rfb;
+    };
+
+    const engine = new NoVncEngine({
+        container: fakeContainer,
+        rfbFactory,
+        fetchImpl: async () => new Response(
+            JSON.stringify({ ok: true, vncReady: false, restore: { restored: false } }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+
+    await assert.rejects(
+        () => engine.start({
+            endpointUrl: "https://antix-novnc-vm.onrender.com",
+            ownerToken: "axtok_test_owner",
+            connectTimeoutMs: 5_000,
+        }),
+        (err) => err.code === "VNC_UNAVAILABLE"
+            && /1011/.test(err.message)
+            && /not ready yet/.test(err.message)
+            && /try Boot again/.test(err.message),
+    );
+    assert.equal(engine.state, "error");
+});
+
+test("vendored rfb.js exposes fail/close details, server sends no-cache, start script waits for RFB port", () => {
+    const rfbSrc = fs.readFileSync(path.join(ROOT, "assets/novnc/core/rfb.js"), "utf8");
+    assert.match(rfbSrc, /_rfbFailReason = ""/, "rfb must init a fail-reason field");
+    assert.match(rfbSrc, /this\._rfbFailReason = typeof details/, "_fail must record details");
+    assert.match(rfbSrc, /reason: this\._rfbFailReason/, "disconnect detail must carry the fail reason");
+    assert.match(rfbSrc, /code: this\._rfbCloseCode/, "disconnect detail must carry the WS close code");
+    assert.match(rfbSrc, /closeReason: this\._rfbCloseReason/, "disconnect detail must carry the WS close reason");
+
+    const serverSrc = fs.readFileSync(path.join(ROOT, "cloud-vm/server.py"), "utf8");
+    assert.match(
+        serverSrc,
+        /headers=\{"Cache-Control": "no-cache"\}/,
+        "static files must revalidate so stale cached JS can never mask a deploy",
+    );
+
+    const startSrc = fs.readFileSync(path.join(ROOT, "cloud-vm/start-container.sh"), "utf8");
+    assert.match(startSrc, /create_connection\(\('127\.0\.0\.1', 5901\)/, "start script must wait for TCP 5901 before serving");
 });

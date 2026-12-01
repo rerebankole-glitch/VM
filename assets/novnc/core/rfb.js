@@ -125,6 +125,9 @@ export default class RFB extends EventTargetMixin {
         this._rfbInitState = '';
         this._rfbAuthScheme = -1;
         this._rfbCleanDisconnect = true;
+        this._rfbFailReason = "";
+        this._rfbCloseCode = 0;
+        this._rfbCloseReason = "";
         this._rfbRSAAESAuthenticationState = null;
 
         // Server capabilities
@@ -651,6 +654,10 @@ export default class RFB extends EventTargetMixin {
 
     _socketClose(e) {
         Log.Debug("WebSocket on-close event");
+        if (e && typeof e === "object") {
+            this._rfbCloseCode = e.code || 0;
+            this._rfbCloseReason = e.reason || "";
+        }
         let msg = "";
         if (e.code) {
             msg = "(code: " + e.code;
@@ -942,7 +949,10 @@ export default class RFB extends EventTargetMixin {
             case 'disconnected':
                 this.dispatchEvent(new CustomEvent(
                     "disconnect", { detail:
-                                    { clean: this._rfbCleanDisconnect } }));
+                                    { clean: this._rfbCleanDisconnect,
+                                      reason: this._rfbFailReason || "",
+                                      code: this._rfbCloseCode || 0,
+                                      closeReason: this._rfbCloseReason || "" } }));
                 break;
         }
     }
@@ -953,6 +963,7 @@ export default class RFB extends EventTargetMixin {
      * should be logged but not sent to the user interface.
      */
     _fail(details) {
+        this._rfbFailReason = typeof details === "string" ? details : String(details ?? "");
         switch (this._rfbConnectionState) {
             case 'disconnecting':
                 Log.Error("Failed when disconnecting: " + details);

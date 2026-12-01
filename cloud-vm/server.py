@@ -664,7 +664,9 @@ async def handle_static(request: web.Request) -> web.StreamResponse:
         if rel == "index.html":
             return web.json_response({"service": "antiX-noVNC-CloudVM", **read_host_specs()})
         raise web.HTTPNotFound()
-    return web.FileResponse(target)
+    # Revalidate every time so a fresh deploy is never masked by a cached
+    # index.html/app bundle (stale JS was a real source of boot failures).
+    return web.FileResponse(target, headers={"Cache-Control": "no-cache"})
 
 
 def create_app() -> web.Application:

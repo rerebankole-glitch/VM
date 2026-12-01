@@ -94,6 +94,16 @@ for _ in $(seq 1 40); do
     sleep 0.1
 done
 
+# The X11 socket can exist before Xtigervnc is accepting RFB connections.
+# Wait for TCP 5901 too, otherwise /api/wake reports ready while the
+# WebSocket still dies with close code 1011 (VNC server unavailable).
+for _ in $(seq 1 60); do
+    if python3 -c "import socket; s = socket.create_connection(('127.0.0.1', 5901), 0.2); s.close()" 2>/dev/null; then
+        break
+    fi
+    sleep 0.1
+done
+
 DISPLAY=:1 "$HOME/.vnc/xstartup" >"$HOME/.vnc/session.log" 2>&1 &
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

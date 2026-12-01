@@ -394,6 +394,7 @@ export class NoVncEngine extends EventTarget {
         RFBCtor = null,
         rfbFactory = null,
         fetchImpl = globalThis.fetch,
+        wakeRetryDelayMs = 1400,
     } = {}) {
         super();
         this.stageEl = container || null;
@@ -401,6 +402,7 @@ export class NoVncEngine extends EventTarget {
         this.RFBCtor = RFBCtor;
         this.rfbFactory = rfbFactory;
         this.fetchImpl = (...args) => fetchImpl(...args);
+        this.wakeRetryDelayMs = wakeRetryDelayMs;
         this.rfb = null;
         this.state = "stopped"; // stopped | starting | running | error
         this.endpoint = null;
@@ -488,7 +490,7 @@ export class NoVncEngine extends EventTarget {
                 }
                 if (!endpoint.isCloudWakeable && attempt >= 1) return null;
             }
-            await new Promise((r) => setTimeout(r, 1400));
+            await new Promise((r) => setTimeout(r, this.wakeRetryDelayMs));
         }
         return null;
     }
@@ -517,6 +519,18 @@ export class NoVncEngine extends EventTarget {
             throw new Error(normalized.reason);
         }
 
+        // Owner gate: every Cloud backend (Render, Codespace, bridge) runs the
+        // gated server.py, so a boot without a session token can never reach
+        // /api/wake or the WebSocket — fail into the lock screen BEFORE waking.
+        if ((normalized.isCloudWakeable || normalized.isCodespaceBridge) && !ownerToken) {
+            this.#setState("error");
+            const authErr = new Error(
+                "Owner password session required — unlock the workstation before booting the Cloud VM.",
+            );
+            authErr.code = "OWNER_AUTH_REQUIRED";
+            throw authErr;
+        }
+
         this.endpoint = normalized;
         this.saveKey = saveKey || "";
         this.ownerToken = ownerToken || "";
@@ -525,15 +539,37 @@ export class NoVncEngine extends EventTarget {
         const t0 = performance.now();
         onStatus?.(`Connecting to ${normalized.hostLabel || normalized.host}…`);
 
-        const wakeData = await this.wakeBackend(normalized, this.saveKey, {
-            autoRestore,
-            ownerToken: this.ownerToken,
-            signal,
-            onStatus,
-        });
+        let wakeData;
+        try {
+            wakeData = await this.wakeBackend(normalized, this.saveKey, {
+                autoRestore,
+                ownerToken: this.ownerToken,
+                signal,
+                onStatus,
+            });
+        } catch (err) {
+            // Never leave state stuck at "starting" — that would make
+            // isAnyVmActive() true and silently swallow every retry.
+            if (err?.name === "AbortError" || signal?.aborted) {
+                this.#setState("stopped");
+            } else {
+                this.#setState("error");
+            }
+            throw err;
+        }
         if (signal?.aborted) {
             this.#setState("stopped");
             throw new DOMException("Aborted", "AbortError");
+        }
+
+        if (wakeData == null && (normalized.isCloudWakeable || normalized.isCodespaceBridge)) {
+            this.#setState("error");
+            const wakeErr = new Error(
+                `Cloud VM at ${normalized.hostLabel || normalized.host} did not respond to /api/wake after repeated attempts — ` +
+                "the container may still be starting. Wait a moment and try Boot again.",
+            );
+            wakeErr.code = "CLOUD_WAKE_FAILED";
+            throw wakeErr;
         }
 
         const stage = this.#ensureStage();
@@ -610,7 +646,8 @@ export class NoVncEngine extends EventTarget {
                 });
 
                 rfb.addEventListener("disconnect", (ev) => {
-                    const clean = Boolean(ev?.detail?.clean);
+                    const detail = ev?.detail || {};
+                    const clean = Boolean(detail.clean);
                     this.#stopMetricsLoop();
                     if (this.stageEl) this.stageEl.hidden = true;
                     this.rfb = null;
@@ -619,10 +656,26 @@ export class NoVncEngine extends EventTarget {
                         if (timer) clearTimeout(timer);
                         signal?.removeEventListener?.("abort", onAbort);
                         this.#setState("error");
-                        const wsErr = new Error(
-                            `Could not establish noVNC WebSocket to ${normalized.hostLabel || normalized.host}.`,
-                        );
-                        if (normalized.isCodespace) wsErr.code = "CODESPACE_SLEEPING";
+                        const host = normalized.hostLabel || normalized.host;
+                        const closeCode = Number(detail.code) || 0;
+                        const closeReason = String(detail.closeReason || "").trim();
+                        const failReason = String(detail.reason || "").trim();
+                        const wsErr = new Error(`Could not establish noVNC WebSocket to ${host}.`);
+                        const vncNotReady =
+                            closeCode === 1011
+                            || /1011|VNC server unavailable/i.test(`${closeReason} ${failReason}`);
+                        if (vncNotReady) {
+                            wsErr.message =
+                                `Could not establish noVNC WebSocket to ${host} — the VNC desktop inside the ` +
+                                `Cloud VM is not ready yet (${failReason || closeReason || "server still starting"}). ` +
+                                "Give it a few seconds and try Boot again.";
+                            wsErr.code = "VNC_UNAVAILABLE";
+                        } else if (failReason || closeReason) {
+                            wsErr.message =
+                                `Could not establish noVNC WebSocket to ${host} — ${failReason || closeReason}` +
+                                `${closeCode && !failReason ? ` (code ${closeCode})` : ""}.`;
+                        }
+                        if (normalized.isCodespace && !wsErr.code) wsErr.code = "CODESPACE_SLEEPING";
                         reject(wsErr);
                         return;
                     }
