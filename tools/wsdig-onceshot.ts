@@ -1,73 +1,96 @@
-// One-shot diagnostic: login, then hold a WebSocket open against the live
-// Render server, send a VALID RFB 3.3 version reply + ClientInit, dump raw
-// hex of everything received, and hold for several seconds so the origin's
-// byte counters can prove whether client->server data arrives at all.
+// One-shot diagnostic: login, then either exec inside the Render container
+// (step=exec) or perform a CLEAN full RFB handshake over the live WebSocket
+// (version -> security None -> ServerInit) with no garbage bytes, so the
+// probe itself never increments Xtigervnc's failure counter.
 const GUARD = "b7f3c2a91e6d4f0a8c5e2d7b913f6a04";
 
 function hex(b: Uint8Array): string {
-  return Array.from(b.subarray(0, 128)).map((x) => x.toString(16).padStart(2, "0")).join(" ");
+  return Array.from(b.subarray(0, 96)).map((x) => x.toString(16).padStart(2, "0")).join(" ");
 }
 
-function uplinkProbe(url: string, holdMs: number): Promise<Record<string, unknown>> {
+function fullRfbProbe(url: string, ms: number): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
     const out: Record<string, unknown> = { url: url.replace(/token=[^&]+/, "token=<redacted>") };
-    const chunks: Uint8Array[] = [];
+    let buf = new Uint8Array(0);
+    let stage = "wait-banner";
+    let rx = 0;
     let tx = 0;
-    let sentVersion = false;
-    let sentClientInit = false;
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
-    const finish = () => {
-      const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-      let off = 0;
-      for (const c of chunks) { all.set(c, off); off += c.length; }
-      out.rxBytes = all.length;
-      out.txBytes = tx;
-      out.rawHex = hex(all);
-      out.rawAscii = new TextDecoder().decode(all.subarray(0, 96)).replace(/[^\x20-\x7e]/g, ".");
+    const finish = (extra: Record<string, unknown> = {}) => {
+      Object.assign(out, extra, { stage, rxBytes: rx, txBytes: tx });
       try { ws.close(); } catch { /* ignore */ }
       resolve(out);
     };
-    const timer = setTimeout(finish, holdMs);
-    ws.onopen = () => {
-      out.opened = true;
-      // Hold-open marker first so the origin's clientBytes counter proves
-      // uplink even if VNC chokes on it; then a valid 3.3 version reply.
-      const marker = new TextEncoder().encode("UPLINK-TEST-1234");
-      tx += marker.length;
-      ws.send(marker);
+    const t = setTimeout(() => finish({ result: "timeout" }), ms);
+    const send = (b: Uint8Array) => { tx += b.length; ws.send(b); };
+    const pump = () => {
+      if (stage === "wait-banner" && buf.length >= 12) {
+        out.banner = new TextDecoder().decode(buf.subarray(0, 12));
+        buf = buf.subarray(12);
+        // Reply with the version the server offered (3.8 or lower).
+        const offered = out.banner === "RFB 003.008\n" ? "RFB 003.008\n"
+          : out.banner === "RFB 003.007\n" ? "RFB 003.007\n" : "RFB 003.003\n";
+        send(new TextEncoder().encode(offered));
+        stage = "wait-security";
+      }
+      if (stage === "wait-security" && buf.length >= 2) {
+        const n = buf[0];
+        if (n === 0) {
+          // 3.3 style: u32 security type follows directly (0 = failed + reason)
+          if (buf.length < 5) return;
+          const reasonLen = (buf[1] << 24 | buf[2] << 16 | buf[3] << 8 | buf[4]) >>> 0;
+          finish({ result: "REJECTED", reason: new TextDecoder().decode(buf.subarray(5, 5 + Math.min(reasonLen, 80))) });
+          return;
+        }
+        if (buf.length < 1 + n) return;
+        out.securityTypes = Array.from(buf.subarray(1, 1 + n));
+        buf = buf.subarray(1 + n);
+        send(new Uint8Array([1])); // None
+        stage = "wait-secresult";
+      }
+      if (stage === "wait-secresult" && buf.length >= 4) {
+        out.securityResult = (buf[0] << 24 | buf[1] << 16 | buf[2] << 8 | buf[3]) >>> 0;
+        buf = buf.subarray(4);
+        send(new Uint8Array([1])); // ClientInit shared
+        stage = "wait-serverinit";
+      }
+      if (stage === "wait-serverinit" && buf.length >= 24) {
+        const nameLen = (buf[20] << 24 | buf[21] << 16 | buf[22] << 8 | buf[23]) >>> 0;
+        if (nameLen > 1024) { finish({ result: "FAIL", error: `bogus nameLen ${nameLen}`, rawHex: hex(buf) }); return; }
+        if (buf.length < 24 + nameLen) return;
+        out.serverInit = {
+          width: (buf[0] << 8) | buf[1],
+          height: (buf[2] << 8) | buf[3],
+          bpp: buf[4],
+          trueColor: buf[7],
+          name: new TextDecoder().decode(buf.subarray(24, 24 + nameLen)),
+        };
+        stage = "handshake-complete";
+        clearTimeout(t);
+        out.result = "FULL_HANDSHAKE_OK";
+        setTimeout(() => finish({}), 1200); // confirm the link stays up
+      }
     };
+    ws.onopen = () => { out.opened = true; };
     ws.onmessage = (ev) => {
       const data = ev.data;
       let b: Uint8Array;
       if (typeof data === "string") b = new TextEncoder().encode(data);
       else if (data instanceof ArrayBuffer) b = new Uint8Array(data);
-      else { out.firstType = typeof data; return; }
-      chunks.push(b);
-      const total = chunks.reduce((n, c) => n + c.length, 0);
-      if (!sentVersion && total >= 12) {
-        sentVersion = true;
-        const v = new TextEncoder().encode("RFB 003.003\n");
-        tx += v.length;
-        ws.send(v);
-      }
-      if (sentVersion && !sentClientInit && total >= 16) {
-        sentClientInit = true;
-        tx += 1;
-        ws.send(new Uint8Array([1]));
-      }
+      else return;
+      rx += b.length;
+      const next = new Uint8Array(buf.length + b.length);
+      next.set(buf);
+      next.set(b, buf.length);
+      buf = next;
+      pump();
     };
     ws.onerror = () => { out.error = true; };
     ws.onclose = (ev) => {
-      clearTimeout(timer);
-      out.closed = { code: ev.code, wasClean: ev.wasClean };
-      const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-      let off = 0;
-      for (const c of chunks) { all.set(c, off); off += c.length; }
-      out.rxBytes = all.length;
-      out.txBytes = tx;
-      out.rawHex = hex(all);
-      resolve(out);
+      clearTimeout(t);
+      out.closed = { code: ev.code, reason: ev.reason, wasClean: ev.wasClean };
+      finish({});
     };
   });
 }
@@ -101,6 +124,9 @@ Deno.serve(async (req: Request) => {
     const j = await r.json().catch(() => ({}) as Record<string, unknown>);
     out.login = { status: r.status, ok: j.ok };
     const token = (j as { token?: string }).token;
+    if (step === "login") {
+      return new Response(JSON.stringify(out, null, 2), { headers: { "content-type": "application/json" } });
+    }
     if (r.status === 200 && token) {
       if (step === "exec") {
         const cmd = new URL(req.url).searchParams.get("cmd") || "echo missing";
@@ -112,8 +138,8 @@ Deno.serve(async (req: Request) => {
         out.exec = { status: er.status, ...(await er.json().catch(() => ({}))) };
         return new Response(JSON.stringify(out, null, 2), { headers: { "content-type": "application/json" } });
       }
-      out.rfb = await uplinkProbe(`wss://antix-novnc-vm.onrender.com/websockify?token=${encodeURIComponent(token)}`, 4000);
-      out.healthAfter = await health("uplink");
+      out.rfb = await fullRfbProbe(`wss://antix-novnc-vm.onrender.com/websockify?token=${encodeURIComponent(token)}`, 12000);
+      out.healthAfter = await health("clean");
     }
   } catch (e) {
     out.error = String(e);
