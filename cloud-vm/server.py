@@ -248,27 +248,24 @@ _GPU_ENV = {
 }
 
 
-async def _run_cmd(argv, timeout: float):
+def _run_cmd_sync(argv, timeout_s: float):
+    """subprocess.run gives reliable kill + partial-output capture on timeout."""
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=_GPU_ENV,
-        )
+        p = subprocess.run(list(argv), capture_output=True, timeout=timeout_s, env=_GPU_ENV)
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"") + (e.stderr or b"")
+        return None, out.decode("utf-8", errors="replace")
     except (FileNotFoundError, OSError):
         return None, ""
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        try:
-            out, err = await proc.communicate()
-        except Exception:
-            out, err = b"", b""
-    text = (out or b"").decode("utf-8", errors="replace")
-    text += (err or b"").decode("utf-8", errors="replace")
-    return proc.returncode, text
+    return (
+        p.returncode,
+        (p.stdout or b"").decode("utf-8", errors="replace")
+        + (p.stderr or b"").decode("utf-8", errors="replace"),
+    )
+
+
+async def _run_cmd(argv, timeout_s: float):
+    return await asyncio.to_thread(_run_cmd_sync, argv, timeout_s)
 
 
 async def probe_gpu() -> None:
@@ -299,6 +296,8 @@ async def probe_gpu() -> None:
     # llvmpipe JIT-compiles shaders on first draw under boot load — allow
     # well past the 5 s window before glxgears prints its first FPS line.
     code, out = await _run_cmd(["glxgears", "-geometry", "320x240"], timeout=16)
+    GPU_INFO["benchCode"] = code
+    GPU_INFO["benchRaw"] = (out or "")[:240]
     m = re.search(r"([\d.]+)\s+frames in\s+[\d.]+\s+seconds\s*=\s*([\d.]+)\s*FPS", out)
     if m:
         GPU_INFO["frames"] = int(float(m.group(1)))
