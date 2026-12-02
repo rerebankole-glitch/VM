@@ -322,10 +322,11 @@ try {
     const pastePage = await pasteContext.newPage();
     await pastePage.addInitScript(() => localStorage.setItem("antix-webvm:owner-auth-token:v1", "smoke-token"));
     await pastePage.route("**/functions/v1/novnc-save-vault/**", route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, initialized:true, authenticated:true, exists:false}) }));
-    await pastePage.route('**/app/novnc.js?paste=1', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
+    await pastePage.route('**/app/novnc.js?win11-style=1', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
         export * from './novnc.js?original=1';
         import { NoVncEngine as Base } from './novnc.js?original=1';
         export class NoVncEngine extends Base {
+            async applyDesktopStyle() { window.appliedDesktopStyle = true; }
             async start() {
                 this.rfb = {clipboardPasteFrom: text => { window.sentGuestClipboard = text; }, disconnect() {}};
                 this.state = 'running';
@@ -338,6 +339,11 @@ try {
     await pastePage.goto(baseUrl, {waitUntil: 'networkidle'});
     await pastePage.click('#btn-boot');
     await pastePage.waitForFunction(() => !document.querySelector('#btn-paste').disabled);
+    assert.equal(await pastePage.locator('#btn-apply-desktop-style').isEnabled(), true);
+    pastePage.once('dialog', dialog => dialog.accept());
+    await pastePage.click('#guest-tools-menu summary');
+    await pastePage.click('#btn-apply-desktop-style');
+    await pastePage.waitForFunction(() => window.appliedDesktopStyle === true);
     await pastePage.click('[data-nav="overview"]');
     await pastePage.click('#guest-tools-menu summary');
     await pastePage.click('#btn-paste');

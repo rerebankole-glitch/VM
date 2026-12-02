@@ -15,6 +15,22 @@ if [ ! -d "$BASE/backup" ]; then
 fi
 [ ! -f "$SOURCE_DIR/win11-wallpaper.jpg" ] || cp "$SOURCE_DIR/win11-wallpaper.jpg" "$BASE/wallpaper.jpg"
 [ ! -f "$SOURCE_DIR/start-menu.py" ] || cp "$SOURCE_DIR/start-menu.py" "$BASE/start-menu.py"
+[ ! -f "$SOURCE_DIR/flyouts.py" ] || cp "$SOURCE_DIR/flyouts.py" "$BASE/flyouts.py"
+# Set a dark GTK default only on a fresh profile; lxappearance and restored
+# user preferences always win. Never request sudo or install packages here.
+if [ -s "${GTK_THEME_ROOT:-/usr/share/themes}/Fluent-Dark/gtk-3.0/gtk.css" ]; then
+    mkdir -p "$HOME/.config/gtk-3.0"
+    if [ ! -e "$HOME/.config/gtk-3.0/settings.ini" ]; then
+        cat > "$HOME/.config/gtk-3.0/settings.ini" <<'GTK3'
+[Settings]
+gtk-theme-name=Fluent-Dark
+gtk-application-prefer-dark-theme=1
+GTK3
+    fi
+    if [ ! -e "$HOME/.gtkrc-2.0" ] && [ -s "${GTK_THEME_ROOT:-/usr/share/themes}/Fluent-Dark/gtk-2.0/gtkrc" ]; then
+        printf '%s\n' 'gtk-theme-name="Fluent-Dark"' > "$HOME/.gtkrc-2.0"
+    fi
+fi
 cat > "$HOME/.icewm/themes/Win11Inspired/default.theme" <<'THEME'
 ThemeDescription="Windows 11 inspired dark"
 Look=flat
@@ -56,8 +72,13 @@ ShowTaskBar=1
 TaskBarShowCPUStatus=0
 TaskBarShowMEMStatus=0
 TaskBarShowNetStatus=0
-# END win11-inspired
 PREFS
+# Add Windows-style snap shortcuts only when the user hasn't set their own.
+for setting in 'ModSuperIsCtrlAlt=0' 'KeyWinTileLeft="Super+Left"' 'KeyWinTileRight="Super+Right"' 'KeyWinMaximize="Super+Up"' 'KeyWinRestore="Super+Down"'; do
+    key=${setting%%=*}
+    if ! grep -q "^[[:space:]]*$key[[:space:]]*=" "$PREF"; then printf '%s\n' "$setting" >> "$PREF"; fi
+done
+printf '%s\n' '# END win11-inspired' >> "$PREF"
 # tint2 is optional in the live guest: the IceWM panel remains a usable fallback.
 if command -v tint2 >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1; then
     sed -i 's/^ShowTaskBar=1$/ShowTaskBar=0/' "$PREF"
@@ -85,30 +106,55 @@ fi
 exec xdotool key ctrl+Escape
 LAUNCH
 chmod +x "$BASE/open-start"
+cat > "$BASE/open-flyout" <<'LAUNCH'
+#!/bin/sh
+case "${1:-}" in quick|calendar) ;; *) exit 2 ;; esac
+if command -v python3 >/dev/null 2>&1 && [ -r "$HOME/.local/share/win11-inspired/flyouts.py" ]; then
+    python3 "$HOME/.local/share/win11-inspired/flyouts.py" "$1" && exit 0
+fi
+if command -v xmessage >/dev/null 2>&1; then xmessage 'Install Python GTK 3 to use the desktop flyouts.'; fi
+LAUNCH
+chmod +x "$BASE/open-flyout"
+# Original simple icons, not Microsoft assets, keep the desktop self-contained.
+cat > "$BASE/icon-files.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#e6a23d" d="M4 11a4 4 0 0 1 4-4h11l4 4h17a4 4 0 0 1 4 4v5H4z"/><path fill="#ffc857" d="M4 18a4 4 0 0 1 4-4h32a4 4 0 0 1 4 4v18a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path fill="#f4b343" d="M5 23h38v13a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5z"/><path fill="#73b9ec" d="M15 30h18v3H15z"/></svg>
+SVG
+cat > "$BASE/icon-terminal.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="3" y="5" width="42" height="38" rx="5" fill="#6ca4da"/><rect x="5" y="11" width="38" height="30" rx="2" fill="#172132"/><path d="m12 20 6 5-6 5M22 30h10" fill="none" stroke="#f4f7ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+SVG
+cat > "$BASE/icon-settings.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#aebccd" d="m20 3 8 0 1.2 4.6 3.4 1.4 4-2.4 5.7 5.7-2.4 4 1.4 3.4L46 21v7l-4.7 1.3-1.4 3.4 2.4 4-5.7 5.7-4-2.4-3.4 1.4L28 46h-8l-1.2-4.6-3.4-1.4-4 2.4-5.7-5.7 2.4-4-1.4-3.4L2 28v-7l4.7-1.3 1.4-3.4-2.4-4L11.4 6.6l4 2.4 3.4-1.4z"/><circle cx="24" cy="24" r="9" fill="#4a6684"/><circle cx="24" cy="24" r="5" fill="#71aee2"/></svg>
+SVG
+cat > "$BASE/search.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#dcecff" stroke-width="2.4" stroke-linecap="round"><circle cx="14" cy="14" r="8"/><path d="m20 20 7 7"/></svg>
+SVG
 cat > "$BASE/files.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Files
 Exec=$BASE/launch-file-manager
-Icon=system-file-manager
+Icon=$BASE/icon-files.svg
 DESKTOP
 cat > "$BASE/terminal.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Terminal
 Exec=$BASE/launch-terminal
-Icon=utilities-terminal
+Icon=$BASE/icon-terminal.svg
 DESKTOP
 cat > "$BASE/start.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path fill="#78b9ff" d="M3 3h12v12H3zm14 0h12v12H17zM3 17h12v12H3zm14 0h12v12H17z"/></svg>
 SVG
+cat > "$BASE/quick.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#e7edf6" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c5-5 13-5 18 0M6 15c3.3-3.2 8.7-3.2 12 0M9.5 18.5c1.4-1.4 3.6-1.4 5 0"/><circle cx="12" cy="22" r="1" fill="#e7edf6" stroke="none"/><path d="M24 11v11M20.5 15h7M20.5 18.5h7"/></svg>
+SVG
 # Full-width clock/tray layer reserves space for maximized windows.
-cat > "$HOME/.config/tint2/win11-base.tint2rc" <<'PANEL'
+cat > "$HOME/.config/tint2/win11-base.tint2rc" <<PANEL
 rounded = 0
 border_width = 0
 background_color = #202127 100
 border_color = #202127 100
-panel_items = FSC
+panel_items = FSPC
 panel_size = 100% 48
 panel_position = bottom center horizontal
 panel_padding = 10 2 6
@@ -124,6 +170,14 @@ time2_format = %d/%m/%Y
 time2_font = DejaVu Sans 8
 clock_font_color = #e9f1ff 100
 clock_padding = 6 1
+clock_tooltip = Calendar
+clock_lclick_command = "$BASE/open-flyout" calendar
+button = new
+button_icon = $BASE/quick.svg
+button_tooltip = Quick settings
+button_padding = 8 4 0
+button_max_icon_size = 24
+button_lclick_command = "$BASE/open-flyout" quick
 PANEL
 # A compact second panel stays centered as tasks open, with a bounded width to
 # avoid covering the notification area. It does not reserve another strut.
@@ -143,8 +197,8 @@ border_sides = B
 background_color = #ffffff 10
 background_color_hover = #ffffff 15
 border_color = #78baff 100
-panel_items = PLT
-panel_size = 64% 48
+panel_items = PPLT
+panel_size = 38% 48
 panel_position = bottom center horizontal
 panel_shrink = 1
 panel_padding = 2 3 4
@@ -156,6 +210,13 @@ mouse_effects = 1
 button = new
 button_icon = $BASE/start.svg
 button_tooltip = Start (Linux applications)
+button_padding = 8 4 0
+button_max_icon_size = 24
+button_background_id = 2
+button_lclick_command = "$BASE/open-start"
+button = new
+button_icon = $BASE/search.svg
+button_tooltip = Search apps
 button_padding = 8 4 0
 button_max_icon_size = 24
 button_background_id = 2

@@ -62,7 +62,7 @@ import {
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
     wakeOrDiscoverGithubCodespace,
-} from "./novnc.js?paste=1";
+} from "./novnc.js?win11-style=1";
 import { SessionStore, autoSaveIdFor } from "./sessions.js";
 import {
     fetchWithProgress,
@@ -114,6 +114,7 @@ const dom = {
     btnStop: $("btn-stop"),
     guestToolsMenu: $("guest-tools-menu"),
     btnPaste: $("btn-paste"),
+    btnApplyDesktopStyle: $("btn-apply-desktop-style"),
     consolePaste: $("console-paste"),
     pasteDialog: $("paste-dialog"),
     pasteText: $("paste-text"),
@@ -2043,6 +2044,7 @@ async function powerOffMachine() {
 function syncTransportState() {
     const canPaste = novncEngine.isRunning || (!fusionEngine.isActive && !novncEngine.isActive && engine.isRunning);
     dom.btnPaste.disabled = !canPaste;
+    dom.btnApplyDesktopStyle.disabled = !novncEngine.isRunning;
     dom.consolePaste.disabled = !canPaste;
     dom.pasteSend.disabled = !canPaste;
     if (dom.consoleMouseLock) {
@@ -2630,6 +2632,21 @@ function bindEvents() {
         bootNoVncMachine({ autoRestore: true });
     });
 
+    dom.btnApplyDesktopStyle.addEventListener("click", async () => {
+        if (!novncEngine.isRunning) return;
+        if (!window.confirm("Apply the Windows-inspired Linux style? This updates IceWM theme and panel settings and restarts the window manager. Save your work first.")) return;
+        dom.btnApplyDesktopStyle.disabled = true;
+        try {
+            await novncEngine.applyDesktopStyle();
+            logEvent("Applied Windows-inspired desktop style.");
+            showAlert("Desktop style applied. Use Save VM to keep your changes.", {tone: "info", autoHideMs: 6000});
+        } catch (err) {
+            showAlert(`Could not apply desktop style: ${err?.message || err}`);
+        } finally {
+            syncTransportState();
+        }
+    });
+
     const openPasteDialog = () => {
         if (!novncEngine.isRunning && !engine.isRunning) return;
         input.release();
@@ -3142,8 +3159,8 @@ function bindEvents() {
     dom.btnShareTheme.addEventListener("click", async () => {
         dom.btnShareTheme.disabled = true;
         try {
-            for (const name of ["apply-theme.sh", "start-menu.py", "win11-wallpaper.jpg"]) {
-                const response = await fetch(`assets/desktop/${name}?v=2`);
+            for (const name of ["apply-theme.sh", "start-menu.py", "flyouts.py", "win11-wallpaper.jpg"]) {
+                const response = await fetch(`assets/desktop/${name}?v=3`);
                 if (!response.ok) throw new Error(`Could not load ${name} (${response.status}).`);
                 await engine.createSharedFile(name, new Uint8Array(await response.arrayBuffer()));
             }

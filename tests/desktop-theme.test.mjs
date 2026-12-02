@@ -34,9 +34,17 @@ test('theme enables centered panel only when its required tools exist', () => {
         }
         execFileSync('sh', [script, '--setup-only'], { env: { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin` } });
         assert.match(readFileSync(join(home, '.icewm/preferences'), 'utf8'), /ShowTaskBar=0/);
-        assert.match(readFileSync(join(home, '.config/tint2/win11-base.tint2rc'), 'utf8'), /strut_policy = follow_size/);
+        const basePanel = readFileSync(join(home, '.config/tint2/win11-base.tint2rc'), 'utf8');
+        assert.match(basePanel, /strut_policy = follow_size/);
+        assert.match(basePanel, /panel_items = FSPC/);
+        assert.match(basePanel, /open-flyout" quick/);
+        assert.match(basePanel, /open-flyout" calendar/);
+        assert.match(readFileSync(join(home, '.local/share/win11-inspired/flyouts.py'), 'utf8'), /class Flyout/);
+        assert.match(readFileSync(join(home, '.icewm/preferences'), 'utf8'), /KeyWinTileLeft="Super\+Left"/);
         const panel = readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8');
         assert.match(panel, /button_lclick_command = ".*open-start"/);
+        assert.match(panel, /panel_items = PPLT/);
+        assert.match(panel, /button_tooltip = Search apps/);
         assert.match(panel, /task_active_background_id = 3/);
         assert.match(readFileSync(join(home, '.local/share/win11-inspired/open-start'), 'utf8'), /xdotool key ctrl\+Escape/);
         assert.match(readFileSync(join(home, '.local/share/win11-inspired/start-menu.py'), 'utf8'), /class StartMenu/);
@@ -67,7 +75,7 @@ test('Start menu ships a syntax-valid launcher and guest share includes it', () 
     assert.match(launcher, /app.launch\(\[\], None\)/);
     assert.match(launcher, /get_display_name/);
     assert.doesNotMatch(launcher, /shell=True/);
-    assert.match(readFileSync('app/app.js', 'utf8'), /"apply-theme.sh", "start-menu.py", "win11-wallpaper.jpg"/);
+    assert.match(readFileSync('app/app.js', 'utf8'), /"apply-theme.sh", "start-menu.py", "flyouts.py", "win11-wallpaper.jpg"/);
 });
 
 
@@ -91,4 +99,50 @@ test('cloud images bake in GTK appearance tools and a pinned GitHub theme', () =
     assert.match(start, /Appearance \(GTK\).*lxappearance/);
     const app = readFileSync('app/app.js', 'utf8');
     assert.match(app, /sudo and apt installs are blocked at runtime/);
+});
+
+
+test('themed snap bindings never overwrite custom IceWM bindings', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-keys-'));
+    try {
+        mkdirSync(join(home, '.icewm'));
+        writeFileSync(join(home, '.icewm/preferences'), 'KeyWinTileLeft="Ctrl+Alt+F8"\nModSuperIsCtrlAlt=1\n');
+        const env = { ...process.env, HOME: home, PATH: '/usr/bin:/bin' };
+        for (let n = 0; n < 2; n++) execFileSync('sh', [script, '--setup-only'], {env});
+        const prefs = readFileSync(join(home, '.icewm/preferences'), 'utf8');
+        assert.match(prefs, /KeyWinTileLeft="Ctrl\+Alt\+F8"/);
+        assert.doesNotMatch(prefs, /KeyWinTileLeft="Super\+Left"/);
+        assert.match(prefs, /ModSuperIsCtrlAlt=1/);
+        assert.equal((prefs.match(/KeyWinTileRight=/g) || []).length, 1);
+    } finally { rmSync(home, {recursive:true, force:true}); }
+});
+
+test('flyout helpers use real status and available executables', () => {
+    const result = execFileSync('python3', ['tests/flyouts-logic.py'], {encoding:'utf8'});
+    assert.match(result, /Flyout logic passed/);
+});
+
+test('fresh GTK defaults are only installed when Fluent exists and never overwrite user settings', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-gtk-defaults-'));
+    try {
+        const themes = join(home, 'themes', 'Fluent-Dark');
+        mkdirSync(join(themes, 'gtk-2.0'), {recursive: true});
+        mkdirSync(join(themes, 'gtk-3.0'), {recursive: true});
+        writeFileSync(join(themes, 'gtk-2.0', 'gtkrc'), 'test');
+        writeFileSync(join(themes, 'gtk-3.0', 'gtk.css'), 'test');
+        const env = { ...process.env, HOME: home, GTK_THEME_ROOT: join(home, 'themes'), PATH:'/usr/bin:/bin' };
+        execFileSync('sh', [script, '--setup-only'], {env});
+        const gtk3 = join(home, '.config/gtk-3.0/settings.ini');
+        assert.match(readFileSync(gtk3, 'utf8'), /gtk-theme-name=Fluent-Dark/);
+        assert.match(readFileSync(join(home, '.gtkrc-2.0'), 'utf8'), /Fluent-Dark/);
+        writeFileSync(gtk3, '[Settings]\ngtk-theme-name=MyChoice\n');
+        writeFileSync(join(home, '.gtkrc-2.0'), 'my own settings\n');
+        execFileSync('sh', [script, '--setup-only'], {env});
+        assert.match(readFileSync(gtk3, 'utf8'), /MyChoice/);
+        assert.equal(readFileSync(join(home, '.gtkrc-2.0'), 'utf8'), 'my own settings\n');
+        const iconRoot = join(home, '.local/share/win11-inspired');
+        for (const name of ['icon-files.svg', 'icon-terminal.svg', 'icon-settings.svg', 'quick.svg', 'search.svg']) {
+            execFileSync('python3', ['-c', 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])', join(iconRoot, name)]);
+        }
+    } finally {rmSync(home, {recursive: true, force: true});}
 });

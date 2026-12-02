@@ -11,10 +11,12 @@ import socket
 import subprocess
 import sys
 import threading
+from datetime import datetime
 
 import gi
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+gi.require_version('GdkPixbuf', '2.0')
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 CSS = b'''
 window { background: #202126; color: #f7f7fa; font-family: "DejaVu Sans", sans-serif; }
@@ -56,6 +58,29 @@ def candidate_pins():
     return pins
 
 
+def recent_files(home=None, max_entries=4, scan_limit=250):
+    """Real, local recent documents only; do not recurse or follow symlinks."""
+    root = Path(home) if home is not None else Path.home()
+    items = []
+    for folder in (root / 'Documents', root / 'Workspace'):
+        try:
+            with os.scandir(folder) as entries:
+                for index, entry in enumerate(entries):
+                    if index >= scan_limit:
+                        break
+                    if entry.name.startswith('.'):
+                        continue
+                    try:
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        items.append((entry.stat(follow_symlinks=False).st_mtime, Path(entry.path)))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return sorted(items, key=lambda item: (-item[0], str(item[1])))[:max_entries]
+
+
 def visible_apps():
     apps = []
     seen = set()
@@ -71,6 +96,19 @@ def visible_apps():
 
 
 def icon_for_name(name, size=30):
+    custom = {
+        'system-file-manager': 'icon-files.svg',
+        'utilities-terminal': 'icon-terminal.svg',
+        'preferences-system': 'icon-settings.svg',
+    }.get(name)
+    path = Path.home() / '.local/share/win11-inspired' / custom if custom else None
+    if path and path.is_file():
+        # Loading through an icon theme preserves the requested logical size.
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), size, size, True)
+            return Gtk.Image.new_from_pixbuf(pixbuf)
+        except GLib.Error:
+            pass
     image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.DIALOG)
     image.set_pixel_size(size)
     return image
@@ -120,6 +158,7 @@ class StartMenu(Gtk.Window):
         self.search.set_name('search')
         self.search.set_placeholder_text('Search installed apps')
         self.search.connect('search-changed', self.on_search)
+        self.search.connect('activate', self.on_search_activate)
         top.pack_start(self.search, False, False, 0)
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
@@ -142,8 +181,11 @@ class StartMenu(Gtk.Window):
         footer.set_name('footer')
         footer.set_margin_top(4)
         footer.set_margin_start(1); footer.set_margin_end(1); footer.set_margin_bottom(1)
+        avatar = icon_for_name('avatar-default-symbolic', 26)
+        avatar.set_margin_start(25)
+        footer.pack_start(avatar, False, False, 0)
         user = label('Linux desktop  ·  ' + (os.environ.get('USER') or Path.home().name), 'muted')
-        user.set_margin_start(25); user.set_margin_top(14); user.set_margin_bottom(14)
+        user.set_margin_top(14); user.set_margin_bottom(14)
         footer.pack_start(user, True, True, 0)
         close = Gtk.Button(label='Close')
         close.set_tooltip_text('Close menu (Esc)')
@@ -176,10 +218,14 @@ class StartMenu(Gtk.Window):
         self.destroy()
 
     def show_error(self, message):
-        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
-                                   buttons=Gtk.ButtonsType.CLOSE, text='Could not open application')
-        dialog.format_secondary_text(message)
-        dialog.run(); dialog.destroy()
+        self.refocus_guard = True
+        try:
+            dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
+                                       buttons=Gtk.ButtonsType.CLOSE, text='Could not open application')
+            dialog.format_secondary_text(message)
+            dialog.run(); dialog.destroy()
+        finally:
+            self.refocus_guard = False
 
     def show_home(self):
         self.mode = 'home'
@@ -196,8 +242,28 @@ class StartMenu(Gtk.Window):
             content.pack_start(label(name, 'caption', .5), False, False, 0)
             button.add(content)
             button.connect('clicked', lambda _button, cmd=command: self.launch_command(cmd))
-            grid.attach(button, index % 4, index // 4, 1, 1)
+            grid.attach(button, index % 6, index // 6, 1, 1)
         self.body.pack_start(grid, False, False, 0)
+        recent_title = label('Recommended · recent files', 'section')
+        recent_title.set_margin_top(8)
+        self.body.pack_start(recent_title, False, False, 0)
+        recent_grid = Gtk.Grid(column_homogeneous=True, row_spacing=4, column_spacing=8)
+        recent = recent_files()
+        for i, (modified, path) in enumerate(recent):
+            button = Gtk.Button(); button.set_name('place')
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.pack_start(icon_for_name('text-x-generic', 23), False, False, 0)
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            name = label(path.name, 'caption'); name.set_ellipsize(Pango.EllipsizeMode.END)
+            info.pack_start(name, False, False, 0)
+            info.pack_start(label(datetime.fromtimestamp(modified).strftime('%b %d, %Y'), 'muted'), False, False, 0)
+            row.pack_start(info, True, True, 0)
+            button.add(row); button.set_tooltip_text(str(path))
+            button.connect('clicked', lambda _button, file=path: self.open_recent(file))
+            recent_grid.attach(button, i % 2, i // 2, 1, 1)
+        if not recent:
+            recent_grid.attach(label('No recent files in Documents or Workspace', 'muted'), 0, 0, 2, 1)
+        self.body.pack_start(recent_grid, False, False, 0)
         places_title = label('Places', 'section')
         places_title.set_margin_top(8)
         self.body.pack_start(places_title, False, False, 0)
@@ -221,6 +287,24 @@ class StartMenu(Gtk.Window):
                 places.attach(button, i % 2, i // 2, 1, 1)
         self.body.pack_start(places, False, False, 0)
         self.body.show_all()
+
+    def open_recent(self, path):
+        try:
+            Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)
+        except GLib.Error as error:
+            self.show_error(error.message)
+            return
+        self.destroy()
+
+    def on_search_activate(self, entry):
+        query = entry.get_text().strip().casefold()
+        if not query:
+            return
+        if self.apps is None:
+            self.apps = visible_apps()
+        match = next((app for app in self.apps if query in (app.get_display_name() or '').casefold()), None)
+        if match:
+            self.launch_app(match)
 
     def render_apps(self, query=''):
         self.mode = 'apps'
@@ -281,7 +365,7 @@ class StartMenu(Gtk.Window):
         return False
 
     def dismiss_if_unfocused(self):
-        if self.get_visible() and not self.is_active():
+        if self.get_visible() and not self.is_active() and not self.refocus_guard:
             self.destroy()
         return False
 

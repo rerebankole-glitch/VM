@@ -543,3 +543,26 @@ test("Minimal UI: VM cursor swap, best-settings-only hero, dashboard IA, no Fire
     assert.match(indexSrc, /id="fusion_container"/, "FusionOS desktop host must exist for X11 apps");
     assert.match(appSrc, /dom\.btnSettings/, "settings button must stay wired");
 });
+
+test('apply desktop style requires a connected owner and sends only the fixed command', async () => {
+    const requests = [];
+    const engine = new NoVncEngine({
+        container: {innerHTML:'', querySelector:() => null},
+        fetchImpl: async (url, options) => {
+            requests.push({url, options});
+            return new Response(JSON.stringify({ok:true, exitCode:0}), {status:200});
+        },
+    });
+    await assert.rejects(() => engine.applyDesktopStyle(), /Connect/);
+    engine.state = 'running';
+    engine.endpoint = {httpBase:'https://example.com', apiQuery:'?upstream=valid'};
+    await assert.rejects(() => engine.applyDesktopStyle(), /Unlock/);
+    engine.ownerToken = 'test-token';
+    await engine.applyDesktopStyle();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, 'https://example.com/api/exec?upstream=valid');
+    assert.equal(requests[0].options.headers['X-Owner-Token'], 'test-token');
+    assert.deepEqual(JSON.parse(requests[0].options.body), {command: 'sh "${VM_WEB_ROOT:?}/assets/desktop/apply-theme.sh"'});
+    engine.fetchImpl = async () => new Response(JSON.stringify({ok:true, exitCode:1, stderr:'style failed'}), {status:200});
+    await assert.rejects(() => engine.applyDesktopStyle(), /style failed/);
+});

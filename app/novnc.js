@@ -763,6 +763,23 @@ export class NoVncEngine extends EventTarget {
         };
     }
 
+    async applyDesktopStyle() {
+        if (!this.isRunning || !this.endpoint) throw new Error("Connect the cloud desktop first.");
+        if (!this.ownerToken) throw new Error("Unlock the private workstation first.");
+        const res = await this.fetchImpl(`${this.endpoint.httpBase}/api/exec${this.endpoint.apiQuery || ""}`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-Owner-Token": this.ownerToken},
+            // A fixed command, never user-provided shell input. The server chooses
+            // VM_WEB_ROOT for Render or Codespaces.
+            body: JSON.stringify({command: 'sh "${VM_WEB_ROOT:?}/assets/desktop/apply-theme.sh"'}),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.ok || data.exitCode !== 0) {
+            throw new Error(data?.stderr?.trim() || data?.error || `Desktop style failed (HTTP ${res.status}).`);
+        }
+        return data;
+    }
+
     async restartDesktop() {
         if (!this.rfb) throw new Error("noVNC is not connected.");
         this.rfb.sendKey?.(0xffe3, "ControlLeft", true);

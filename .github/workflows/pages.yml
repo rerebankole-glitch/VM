@@ -63,6 +63,27 @@ jobs:
                   fi
                   exit "$result"
 
+    desktop-visual:
+        name: GTK desktop smoke
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - name: Install isolated desktop test dependencies
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils icewm tint2 xdotool python3-gi gir1.2-gtk-3.0 librsvg2-common imagemagick pcmanfm lxterminal lxappearance
+            - name: Check desktop popups at two display sizes
+              run: |
+                  xvfb-run -a -s '-screen 0 1152x768x24' /usr/bin/python3 tests/desktop-gtk-smoke.py
+                  xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 tests/desktop-gtk-smoke.py
+            - name: Save desktop screenshots
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: desktop-gtk-screenshots
+                  path: /tmp/desktop-gtk-test/*.png
+                  if-no-files-found: warn
+
     build:
         name: Build site
         needs: test
