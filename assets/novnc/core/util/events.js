@@ -60,6 +60,17 @@ function _capturedElemChanged() {
 
 const _captureObserver = new MutationObserver(_capturedElemChanged);
 
+// The capture overlay must be in the fullscreen tree, otherwise drags can
+// lose their release event when the pointer leaves the remote canvas.
+function _moveCaptureProxy() {
+    const proxy = document.getElementById("noVNC_mouse_capture_elem");
+    if (!proxy || !document.captureElement) return;
+    const fullscreen = document.fullscreenElement;
+    const root = fullscreen && fullscreen.contains(document.captureElement) ? fullscreen : document.body;
+    if (proxy.parentNode !== root) root.appendChild(proxy);
+}
+document.addEventListener('fullscreenchange', _moveCaptureProxy);
+
 export function setCapture(target) {
     if (target.setCapture) {
 
@@ -93,6 +104,7 @@ export function setCapture(target) {
         }
 
         document.captureElement = target;
+        _moveCaptureProxy();
 
         // Track cursor and get initial cursor
         _captureObserver.observe(target, {attributes: true});

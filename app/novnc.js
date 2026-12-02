@@ -360,7 +360,7 @@ let cachedRfbClassPromise = null;
 
 async function loadRfbClass() {
     if (!cachedRfbClassPromise) {
-        cachedRfbClassPromise = import("../assets/novnc/core/rfb.js").then((m) => m.default || m.RFB || m);
+        cachedRfbClassPromise = import("../assets/novnc/core/rfb.js?mouse=3").then((m) => m.default || m.RFB || m);
     }
     return cachedRfbClassPromise;
 }

@@ -2357,7 +2357,8 @@ code {
    - v86 guests draw their own cursor into the emulated framebuffer.
    Website chrome outside these stages keeps the normal cursor.
    ═══════════════════════════════════════════════════════════ */
-#novnc_container,
+/* The letterbox is host UI, not part of the guest framebuffer. */
+#novnc_container { cursor: default; }
 #novnc_container canvas,
 #screen_container,
 #screen_container canvas,
@@ -2654,30 +2655,51 @@ body {
     }
 }
 
-/* Console tools remain available in fullscreen without obscuring the desktop. */
+/* Keep the VM's top-right window controls clickable when the menu is closed. */
 .console-controls {
     position: absolute;
-    top: 10px;
-    right: 12px;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 20;
+    color: #cbd5e1;
+    font-size: 11px;
+}
+.console-controls summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 5px 8px;
+    border: 1px solid rgba(148, 163, 184, .35);
+    border-radius: 7px;
+    background: rgba(9, 18, 31, .92);
+    opacity: .65;
+    text-align: center;
+}
+.console-controls summary::-webkit-details-marker { display: none; }
+.console-controls:hover summary, .console-controls:focus-within summary, .console-controls[open] summary { opacity: 1; }
+.console-controls-panel {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 50%;
+    transform: translateX(50%);
     display: flex;
     align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 6px;
-    padding: 5px;
+    width: max-content;
+    max-width: min(95vw, 420px);
+    padding: 7px;
     border: 1px solid rgba(148, 163, 184, .23);
     border-radius: 10px;
-    color: #cbd5e1;
-    background: rgba(9, 18, 31, .94);
-    box-shadow: 0 5px 24px rgba(0, 0, 0, .25);
-    opacity: .35;
-    transition: opacity .16s ease;
+    background: rgba(9, 18, 31, .97);
+    box-shadow: 0 5px 24px rgba(0, 0, 0, .35);
 }
-.console-controls:hover, .console-controls:focus-within { opacity: 1; }
-.console-controls label { padding-left: 5px; font-size: 11px; }
-.console-controls button, .console-controls select {
+.console-controls-panel label { padding-left: 4px; }
+.console-controls-panel button, .console-controls-panel select {
     border: 1px solid rgba(148, 163, 184, .25);
     border-radius: 6px;
-    padding: 5px 7px;
+    padding: 6px 7px;
     color: #e2e8f0;
     background: #16263a;
     font-size: 11px;
@@ -2687,8 +2709,9 @@ body {
 .viewport[data-pointer="system"] #screen_container,
 .viewport[data-pointer="system"] #screen_container canvas,
 .viewport[data-pointer="system"] #screen_container .screen-text { cursor: default !important; }
-.viewport[data-pointer="system"] .novnc-fallback-cursor { visibility: hidden !important; }
+html[data-pointer="system"] .novnc-fallback-cursor { visibility: hidden !important; }
 @media (max-width: 600px) {
-    .console-controls { top: 6px; right: 6px; gap: 3px; }
-    .console-controls button, .console-controls select { padding: 5px; }
+    .console-controls { top: 6px; }
+    .console-controls-panel { max-width: calc(100vw - 20px); }
+    .console-controls-panel button, .console-controls-panel select { padding: 5px; }
 }

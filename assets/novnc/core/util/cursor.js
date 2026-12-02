@@ -35,6 +35,7 @@ export default class Cursor {
             'mouseleave': this._handleMouseLeave.bind(this),
             'mousemove': this._handleMouseMove.bind(this),
             'mouseup': this._handleMouseUp.bind(this),
+            'fullscreenchange': this._moveCanvasToActiveRoot.bind(this),
         };
     }
 
@@ -46,9 +47,11 @@ export default class Cursor {
         this._target = target;
 
         if (useFallback) {
-            // A cursor attached to body disappears when the target enters fullscreen.
-            // Keep the fallback inside the fullscreen subtree.
-            this._target.parentElement.appendChild(this._canvas);
+            // Position fixed is relative to transformed ancestors. Attach to
+            // body normally, and to the fullscreen root only while fullscreen,
+            // so viewport-relative mouse coordinates remain accurate.
+            this._moveCanvasToActiveRoot();
+            document.addEventListener('fullscreenchange', this._eventHandlers.fullscreenchange);
 
             const options = { capture: true, passive: true };
             this._target.addEventListener('mouseover', this._eventHandlers.mouseover, options);
@@ -66,6 +69,7 @@ export default class Cursor {
         }
 
         if (useFallback) {
+            document.removeEventListener('fullscreenchange', this._eventHandlers.fullscreenchange);
             const options = { capture: true, passive: true };
             this._target.removeEventListener('mouseover', this._eventHandlers.mouseover, options);
             this._target.removeEventListener('mouseleave', this._eventHandlers.mouseleave, options);
@@ -78,6 +82,13 @@ export default class Cursor {
         }
 
         this._target = null;
+    }
+
+    _moveCanvasToActiveRoot() {
+        if (!this._target) return;
+        const fullscreen = document.fullscreenElement;
+        const root = fullscreen && fullscreen.contains(this._target) ? fullscreen : document.body;
+        if (this._canvas.parentNode !== root) root.appendChild(this._canvas);
     }
 
     change(rgba, hotx, hoty, w, h) {
@@ -128,11 +139,11 @@ export default class Cursor {
         // but our position is relative the _layout viewport_,
         // so try to compensate when we can
         if (window.visualViewport) {
-            this._position.x = clientX + window.visualViewport.offsetLeft;
-            this._position.y = clientY + window.visualViewport.offsetTop;
+            this._position.x = clientX + window.visualViewport.offsetLeft - this._hotSpot.x;
+            this._position.y = clientY + window.visualViewport.offsetTop - this._hotSpot.y;
         } else {
-            this._position.x = clientX;
-            this._position.y = clientY;
+            this._position.x = clientX - this._hotSpot.x;
+            this._position.y = clientY - this._hotSpot.y;
         }
         this._updatePosition();
         let target = document.elementFromPoint(clientX, clientY);

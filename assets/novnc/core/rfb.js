@@ -12,14 +12,14 @@ import * as Log from './util/logging.js';
 import { encodeUTF8, decodeUTF8 } from './util/strings.js';
 import { dragThreshold, supportsWebCodecsH264Decode } from './util/browser.js';
 import { clientToElement } from './util/element.js';
-import { setCapture } from './util/events.js';
+import { setCapture, releaseCapture } from './util/events.js?mouse=3';
 import EventTargetMixin from './util/eventtarget.js';
 import Display from "./display.js";
 import Inflator from "./inflator.js";
 import Deflator from "./deflator.js";
 import Keyboard from "./input/keyboard.js";
 import GestureHandler from "./input/gesturehandler.js";
-import Cursor from "./util/cursor.js";
+import Cursor from "./util/cursor.js?mouse=3";
 import Websock from "./websock.js";
 import KeyTable from "./input/keysym.js";
 import XtScancode from "./input/xtscancodes.js";
@@ -211,6 +211,8 @@ export default class RFB extends EventTargetMixin {
             handleMouse: this._handleMouse.bind(this),
             handleWheel: this._handleWheel.bind(this),
             handleGesture: this._handleGesture.bind(this),
+            handlePointerBlur: this._handlePointerBlur.bind(this),
+            handlePointerVisibility: () => { if (document.hidden) this._handlePointerBlur(); },
             handleRSAAESCredentialsRequired: this._handleRSAAESCredentialsRequired.bind(this),
             handleRSAAESServerVerification: this._handleRSAAESServerVerification.bind(this),
         };
@@ -599,6 +601,8 @@ export default class RFB extends EventTargetMixin {
 
         // Wheel events
         this._canvas.addEventListener("wheel", this._eventHandlers.handleWheel);
+        window.addEventListener('blur', this._eventHandlers.handlePointerBlur);
+        document.addEventListener('visibilitychange', this._eventHandlers.handlePointerVisibility);
 
         // Gesture events
         this._canvas.addEventListener("gesturestart", this._eventHandlers.handleGesture);
@@ -610,6 +614,9 @@ export default class RFB extends EventTargetMixin {
 
     _disconnect() {
         Log.Debug(">> RFB.disconnect");
+        this._handlePointerBlur();
+        window.removeEventListener('blur', this._eventHandlers.handlePointerBlur);
+        document.removeEventListener('visibilitychange', this._eventHandlers.handlePointerVisibility);
         this._cursor.detach();
         this._canvas.removeEventListener("gesturestart", this._eventHandlers.handleGesture);
         this._canvas.removeEventListener("gesturemove", this._eventHandlers.handleGesture);
@@ -1175,12 +1182,34 @@ export default class RFB extends EventTargetMixin {
                     // Skip sending mouse events
                     break;
                 }
-                this._handleMouseMove(pos.x, pos.y);
+                // A button-up may be lost when focus or capture changes.
+                // Reconcile against the browser's current button state.
+                if (bmask !== this._mouseButtonMask) {
+                    this._handleMouseButton(pos.x, pos.y, bmask);
+                    if (bmask === 0 && document.captureElement === this._canvas) releaseCapture();
+                } else {
+                    this._handleMouseMove(pos.x, pos.y);
+                }
                 break;
         }
     }
 
+    _handlePointerBlur() {
+        if (this._mouseMoveTimer !== null) {
+            clearTimeout(this._mouseMoveTimer);
+            this._mouseMoveTimer = null;
+        }
+        if (this._mouseButtonMask) {
+            const { x = 0, y = 0 } = this._mousePos;
+            this._mouseButtonMask = 0;
+            this._sendMouse(x, y, 0);
+        }
+        this._viewportDragging = false;
+        if (document.captureElement === this._canvas) releaseCapture();
+    }
+
     _handleMouseButton(x, y, bmask) {
+        this._mousePos = { x, y };
         // Flush waiting move event first
         this._flushMouseMoveTimer(x, y);
 

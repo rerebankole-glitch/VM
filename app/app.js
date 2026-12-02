@@ -51,7 +51,7 @@ import {
     inspectIsoBootLayout,
     loadDirectKernelAssets,
 } from "./iso9660.js";
-import { ScreenInput } from "./input.js";
+import { ScreenInput } from "./input.js?mouse=3";
 import {
     CLOUD_PROVIDER_QUOTAS,
     NoVncEngine,
@@ -61,7 +61,7 @@ import {
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
     wakeOrDiscoverGithubCodespace,
-} from "./novnc.js";
+} from "./novnc.js?mouse=3";
 import { SessionStore, autoSaveIdFor } from "./sessions.js";
 import {
     fetchWithProgress,
@@ -115,6 +115,7 @@ const dom = {
     btnSendEnter: $("btn-send-enter"),
     btnCad: $("btn-cad"),
     btnLockMouse: $("btn-lock-mouse"),
+    consoleMouseLock: $("console-mouse-lock"),
     btnScaleToggle: $("btn-scale-toggle"),
     btnAudioToggle: $("btn-audio-toggle"),
     btnScreenshot: $("btn-screenshot"),
@@ -667,6 +668,9 @@ const input = new ScreenInput({
     onChange: ({ captured, locked }) => {
         dom.viewport.dataset.captured = String(captured);
         dom.capturePill.dataset.captured = String(captured);
+        if (dom.consoleMouseLock) {
+            dom.consoleMouseLock.textContent = locked ? "Release: Esc" : "Capture mouse";
+        }
         if (locked) {
             dom.capturePill.textContent = "Pointer & keyboard captured · Esc / Ctrl+Alt+G release";
         } else if (captured) {
@@ -2023,6 +2027,9 @@ async function powerOffMachine() {
 }
 
 function syncTransportState() {
+    if (dom.consoleMouseLock) {
+        dom.consoleMouseLock.hidden = !engine.isRunning || novncEngine.isActive || fusionEngine.isActive;
+    }
     if (fusionEngine.isActive) {
         const running = fusionEngine.state === "running";
         if (dom.viewport) dom.viewport.dataset.vmActive = String(running);
@@ -2608,6 +2615,10 @@ function bindEvents() {
             dom.guestToolsMenu.open = false;
         }
     });
+    document.addEventListener("pointerdown", (e) => {
+        const consoleControls = document.getElementById("console-controls");
+        if (consoleControls?.open && !consoleControls.contains(e.target)) consoleControls.open = false;
+    }, true);
     document.addEventListener("click", (e) => {
         if (
             dom.guestToolsMenu?.open
@@ -2697,7 +2708,21 @@ function bindEvents() {
         }
         engine.sendCtrlAltDel();
     });
-    dom.btnLockMouse.addEventListener("click", () => input.grabMouse().catch(() => {}));
+    const captureVmMouse = () => {
+        if (document.pointerLockElement === dom.viewport) {
+            input.release();
+            return;
+        }
+        input.grabMouse().catch((error) => {
+            showAlert(`Mouse capture unavailable: ${error?.message || error}`);
+            if (dom.consoleMouseLock) {
+                dom.consoleMouseLock.textContent = "Capture unavailable";
+                setTimeout(() => { dom.consoleMouseLock.textContent = "Capture mouse"; }, 3000);
+            }
+        });
+    };
+    dom.btnLockMouse.addEventListener("click", captureVmMouse);
+    dom.consoleMouseLock?.addEventListener("click", captureVmMouse);
 
     dom.btnScaleToggle?.addEventListener("click", () => {
         state.scaleFilter = state.scaleFilter === "pixelated" ? "auto" : "pixelated";
@@ -2731,6 +2756,7 @@ function bindEvents() {
     const setCursorMode = (mode) => {
         const value = mode === "system" ? "system" : "guest";
         dom.viewport.dataset.pointer = value;
+        if (document.documentElement?.dataset) document.documentElement.dataset.pointer = value;
         if (cursorMode) cursorMode.value = value;
         try { localStorage.setItem("antix-webvm:cursor-mode", value); } catch { /* optional */ }
     };

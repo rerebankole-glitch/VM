@@ -85,6 +85,7 @@ try {
     }
     await page.setViewportSize({ width: 1366, height: 820 });
     await page.click('.nav-item[data-nav="console"]');
+    await page.click('#console-controls summary');
     await page.selectOption('#cursor-mode', 'system');
     assert.equal(await page.getAttribute('#viewport', 'data-pointer'), 'system');
     assert.equal(await page.evaluate(() => localStorage.getItem('antix-webvm:cursor-mode')), 'system');
@@ -96,6 +97,137 @@ try {
     await page.click('#console-fullscreen');
     assert.equal(await page.evaluate(() => document.fullscreenElement), null);
     assert.deepEqual(await page.locator('#edition-select option').allTextContents(), ['antiX 26.1 Full (64-bit)']);
+
+    // Exercise the real noVNC handlers with a local fake channel, not just
+    // the canvas styling. Inspect encoded RFB pointer messages, coordinates and masks.
+    await page.evaluate(async () => {
+        const { default: RFB } = await import('./assets/novnc/core/rfb.js');
+        const stage = document.querySelector('#novnc_container');
+        document.querySelector('#screen_container').hidden = true;
+        stage.hidden = false;
+        stage.innerHTML = '';
+        window.pointerEvents = [];
+        const channel = { readyState: 'connecting', protocol: '', binaryType: 'arraybuffer',
+            onopen: null, onclose: null, onerror: null, onmessage: null,
+            send(data) {
+                const bytes = new Uint8Array(data);
+                if (bytes[0] === 5 && bytes.length === 6) window.pointerEvents.push({
+                    mask: bytes[1], x: (bytes[2] << 8) | bytes[3], y: (bytes[4] << 8) | bytes[5],
+                });
+            }, close() {} };
+        const rfb = new RFB(stage, channel);
+        rfb._rfbConnectionState = 'connected';
+        rfb._resize(800, 600);
+        rfb.scaleViewport = true;
+        channel.readyState = 'open';
+        window.testRfb = rfb;
+    });
+    await page.waitForTimeout(300);
+    const canvas = page.locator('#novnc_container canvas:not(.novnc-fallback-cursor)');
+    let bounds = await canvas.boundingBox();
+    assert.ok(bounds && bounds.width > 100 && bounds.height > 100);
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width * .7, bounds.y + bounds.height * .6, { steps: 5 });
+    await page.mouse.up();
+    let mouseEvents = await page.evaluate(() => window.pointerEvents);
+    assert.ok(mouseEvents.some(e => e.mask === 1 && Math.abs(e.x - 400) < 3 && Math.abs(e.y - 300) < 3), 'left click lands at the framebuffer center');
+    assert.ok(mouseEvents.some(e => e.mask === 1 && e.x > 500), 'drag updates coordinates with the button held');
+    assert.equal(mouseEvents.at(-1).mask, 0, 'drag releases its button');
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { button: 'right' });
+    await page.mouse.wheel(0, 100);
+    mouseEvents = await page.evaluate(() => window.pointerEvents);
+    assert.ok(mouseEvents.some(e => e.mask === 4), 'right click reaches guest');
+    assert.ok(mouseEvents.some(e => e.mask === 16), 'scroll down reaches guest');
+
+    // Losing focus during a drag must release the guest button and overlay.
+    await page.mouse.down();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    const afterBlur = await page.evaluate(() => ({ last: window.pointerEvents.at(-1), capture: document.captureElement }));
+    assert.equal(afterBlur.last.mask, 0);
+    assert.equal(afterBlur.capture, null);
+    await page.mouse.up();
+
+    // A missed mouseup (e.g. browser/OS focus transition) must reconcile the
+    // button mask and remove the capture overlay on the next move.
+    await page.mouse.down();
+    await canvas.evaluate((el) => el.dispatchEvent(new MouseEvent('mousemove', {
+        bubbles: true, clientX: 300, clientY: 300, buttons: 0,
+    })));
+    const reconciled = await page.evaluate(() => ({ last: window.pointerEvents.at(-1), capture: document.captureElement }));
+    assert.equal(reconciled.last.mask, 0);
+    assert.equal(reconciled.capture, null);
+    await page.mouse.up();
+
+    await page.click('#console-controls summary');
+    await page.click('#console-fullscreen');
+    await page.waitForFunction(() => document.fullscreenElement?.id === 'viewport');
+    bounds = await canvas.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    assert.equal(await page.evaluate(() => document.querySelector('#noVNC_mouse_capture_elem').parentNode === document.fullscreenElement), true,
+        'capture overlay remains inside fullscreen');
+    await page.mouse.move(bounds.x + bounds.width * .25, bounds.y + bounds.height * .75);
+    await page.mouse.up();
+    assert.equal((await page.evaluate(() => window.pointerEvents)).at(-1).mask, 0);
+    await page.evaluate(() => document.exitFullscreen());
+    await page.evaluate(() => {
+        window.testRfb._disconnect();
+        document.querySelector('#novnc_container').hidden = true;
+        document.querySelector('#screen_container').hidden = false;
+    });
+
+    // Run the vendored v86 browser mouse adapter against a scaled canvas.
+    // This uses its actual event listeners and bus, not an adapter stub.
+    const v86Mouse = await page.evaluate(async () => {
+        const container = document.createElement('div');
+        container.style.cssText = 'position:fixed;top:0;left:0;z-index:99999';
+        container.innerHTML = '<div></div><canvas></canvas>';
+        document.body.appendChild(container);
+        const vm = new V86({ wasm_path: 'assets/v86/v86.wasm', memory_size: 32 * 1024 * 1024,
+            vga_memory_size: 8 * 1024 * 1024, screen_container: container,
+            autostart: false, disable_speaker: true });
+        await new Promise((resolve, reject) => {
+            vm.add_listener('emulator-ready', resolve);
+            setTimeout(() => reject(new Error('v86 did not initialize')), 20000);
+        });
+        const canvas = container.querySelector('canvas');
+        canvas.width = 800; canvas.height = 600;
+        canvas.style.cssText = 'display:block;width:400px;height:300px';
+        const events = [];
+        const send = vm.bus.send.bind(vm.bus);
+        vm.bus.send = (type, data) => {
+            if (type === 'mouse-delta' || type === 'mouse-click') events.push([type, [...data]]);
+            return send(type, data);
+        };
+        vm.mouse_adapter.enabled = true;
+        vm.mouse_adapter.is_running = true;
+        vm.mouse_set_enabled(true);
+        canvas.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 20, movementY: 10, clientX: 100, clientY: 100 }));
+        const press = (button, which) => {
+            const ev = new MouseEvent('mousedown', { bubbles: true, button });
+            Object.defineProperty(ev, 'which', { value: which });
+            canvas.dispatchEvent(ev);
+        };
+        press(0, 1);
+        vm.mouse_set_enabled(false); // must release a held guest button
+        vm.mouse_set_enabled(true);
+        press(2, 3); // must not retain the old left button
+        const outsideRelease = new MouseEvent('mouseup', { bubbles: true, button: 2 });
+        Object.defineProperty(outsideRelease, 'which', { value: 3 });
+        document.body.dispatchEvent(outsideRelease);
+        vm.mouse_set_enabled(false);
+        await vm.destroy();
+        container.remove();
+        return events;
+    });
+    assert.deepEqual(v86Mouse, [
+        ['mouse-delta', [40, -20]],
+        ['mouse-click', [true, false, false]],
+        ['mouse-click', [false, false, false]],
+        ['mouse-click', [false, false, true]],
+        ['mouse-click', [false, false, false]],
+    ]);
 
     // Settings topbar button opens the Settings view; Escape returns to Overview
     await page.click("#btn-settings");
@@ -115,13 +247,34 @@ try {
         const stage = document.querySelector('#novnc_container');
         const target = document.createElement('canvas');
         stage.appendChild(target);
-        const cursor = new Cursor();
-        cursor.attach(target);
-        const inside = document.querySelector('#viewport .novnc-fallback-cursor') != null;
-        cursor.detach();
-        return { inside, removed: document.querySelector('.novnc-fallback-cursor') == null };
+        window.testCursor = new Cursor();
+        window.testCursor.attach(target);
+        window.testCursor.change(new Uint8Array(3 * 3 * 4).fill(255), 1, 1, 3, 3);
+        window.testCursor.move(80, 90);
+        const node = document.querySelector('.novnc-fallback-cursor');
+        const rect = node.getBoundingClientRect();
+        return { root: node.parentNode === document.body, x: rect.x, y: rect.y };
     });
-    assert.deepEqual(fallbackResult, { inside: true, removed: true });
+    assert.deepEqual(fallbackResult, { root: true, x: 79, y: 89 });
+    await touchPage.evaluate(() => {
+        document.querySelector('#owner-lock-screen').hidden = true;
+        const viewport = document.querySelector('#viewport');
+        viewport.classList.add('is-active');
+        viewport.style.height = '100%';
+        const button = document.createElement('button');
+        button.id = 'test-fullscreen';
+        button.textContent = 'Enter fullscreen';
+        button.style.cssText = 'position:fixed;z-index:99999;top:0;left:0';
+        button.onclick = () => viewport.requestFullscreen();
+        document.body.appendChild(button);
+    });
+    await touchPage.click('#test-fullscreen');
+    await touchPage.waitForFunction(() => document.fullscreenElement?.id === 'viewport');
+    await touchPage.waitForFunction(() => document.querySelector('.novnc-fallback-cursor')?.parentNode === document.fullscreenElement);
+    await touchPage.evaluate(() => document.exitFullscreen());
+    await touchPage.waitForFunction(() => document.querySelector('.novnc-fallback-cursor')?.parentNode === document.body);
+    const removed = await touchPage.evaluate(() => { window.testCursor.detach(); return !document.querySelector('.novnc-fallback-cursor'); });
+    assert.equal(removed, true);
     await touch.close();
     console.log("Browser smoke passed cleanly.");
 } finally {

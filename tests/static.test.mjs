@@ -14,7 +14,7 @@ const css = read("app/styles.css");
 
 test("index.html preloads v86.wasm and loads libv86.js before app.js", () => {
     assert.match(html, /<link rel="preload" href="assets\/v86\/v86\.wasm" as="fetch" crossorigin>/);
-    assert.match(html, /<script src="assets\/v86\/libv86\.js"><\/script>/);
+    assert.match(html, /<script src="assets\/v86\/libv86\.js(?:\?[^\"]*)?"><\/script>/);
     assert.match(html, /<script type="module" src="app\/app\.js(?:\?[^\"]*)?"><\/script>/);
     assert.ok(html.indexOf("assets/v86/libv86.js") < html.indexOf("app/app.js"));
 });
@@ -62,7 +62,7 @@ test("fullscreen desktop keeps pointer controls and private cloud wallpaper", ()
     assert.match(html, /id="cursor-mode"/);
     assert.match(html, /id="console-fullscreen"/);
     assert.match(css, /data-pointer="system"/);
-    assert.match(cursor, /this\._target\.parentElement\.appendChild\(this\._canvas\)/);
+    assert.match(cursor, /fullscreen && fullscreen\.contains\(this\._target\) \? fullscreen : document\.body/);
     assert.match(novnc, /showDotCursor = true/);
     assert.match(launch, /Theme="Workstation\/default\.theme"/);
     assert.match(launch, /FUSION_WALLPAPER/);

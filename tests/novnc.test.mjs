@@ -497,7 +497,8 @@ test("Minimal UI: VM cursor swap, best-settings-only hero, dashboard IA, no Fire
 
     // Host cursor hides over BOTH VM surfaces (noVNC cloud + v86 WebVM);
     // noVNC's inline url() (the VM cursor) still wins over this rule.
-    assert.match(styles, /#novnc_container,[\s\S]*cursor: none;/, "noVNC stage must hide the host cursor");
+    assert.match(styles, /#novnc_container canvas,[\s\S]*cursor: none;/, "noVNC framebuffer must use the guest cursor");
+    assert.match(styles, /#novnc_container\s*\{\s*cursor: default;/, "letterbox must keep a visible system pointer");
     assert.match(styles, /#screen_container,[\s\S]*cursor: none;/, "v86 stage must hide the host cursor");
     assert.match(styles, /#novnc_container canvas/, "rule must cover the noVNC canvas");
 
