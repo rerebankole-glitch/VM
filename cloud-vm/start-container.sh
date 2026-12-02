@@ -5,7 +5,8 @@ export VM_HOME="${VM_HOME:-${HOME:-/home/demo}}"
 export HOME="$VM_HOME"
 export DISPLAY=:1
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export FUSION_WALLPAPER="$SCRIPT_DIR/fusion-wallpaper.png"
+DESKTOP_ASSETS="${VM_WEB_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}/assets/desktop"
+export FUSION_WALLPAPER="$DESKTOP_ASSETS/win11-wallpaper.jpg"
 # Non-standard RFB port: Render's injected /portdetectorv2 probes common
 # VNC ports with bare TCP connects, and Xtigervnc blacklists 127.0.0.1
 # after a few of them ("Too many security failures") — every boot then
@@ -98,17 +99,9 @@ ColorMinimizedTaskBarAppText="#a7b9c8"
 EOF
 
 if [ ! -f "$HOME/.icewm/toolbar" ]; then
-BROWSER_CMD="dillo"
-if command -v firefox-esr >/dev/null 2>&1; then
-    MEM_KB=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 2097152)
-    if [ "${MEM_KB:-0}" -ge 1048576 ]; then
-        BROWSER_CMD="firefox-esr"
-    fi
-fi
 cat > "$HOME/.icewm/toolbar" <<EOF
 prog "Terminal" utilities-terminal lxterminal --working-directory=$HOME/Workspace
 prog "Files" system-file-manager pcmanfm $HOME
-prog "Browser" web-browser $BROWSER_CMD
 prog "Monitor" utilities-system-monitor lxterminal -e htop
 prog "About" help-about $HOME/bin/fusion-about
 EOF
@@ -127,13 +120,13 @@ GPU_LINE="$(glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string/{print 
 echo "▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄"
 echo "█   F U S I O N O S   1.0     █"
 echo "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"
-echo " Windows + macOS + Linux hybrid — a real x86_64 OS"
+echo " Debian Linux cloud desktop · Windows 11-inspired appearance"
 echo " Base   : Debian GNU/Linux · kernel $(uname -r)"
 echo " CPU    : $(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo) × $(nproc)"
 echo " RAM    : $(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%.0f MB total, %.0f MB free", t/1024, a/1024}' /proc/meminfo)"
 echo " GPU    : ${GPU_LINE:-Mesa llvmpipe (software, emulated on CPU)}"
 echo " Screen : 1366×768 @ 60 FPS (Xtigervnc)"
-echo " Shell  : IceWM + FusionOS dark theme + custom menu"
+echo " Shell  : IceWM + Windows 11-inspired theme"
 echo
 read -r -p "Press Enter to close…" _
 AFEOF
@@ -152,7 +145,6 @@ chmod +x "$HOME/bin/fusion-wallpaper"
 # Root menu — the Windows/Start-style menu system for the session.
 cat > "$HOME/.icewm/menu" <<MFEOF
 # FusionOS root menu — custom UI system on the real Debian base
-prog "Firefox Browser" web-browser firefox-esr
 prog "Terminal" utilities-terminal lxterminal --working-directory=$HOME/Workspace
 prog "File Manager" system-file-manager pcmanfm $HOME
 separator
@@ -175,6 +167,11 @@ submenu "Places" {
 separator
 prog "Restart Desktop" view-refresh icewm -r
 MFEOF
+
+# Apply shared IceWM appearance; actual antiX guests are configured separately.
+if [ -f "$DESKTOP_ASSETS/apply-theme.sh" ]; then
+    sh "$DESKTOP_ASSETS/apply-theme.sh" --setup-only
+fi
 
 cat > "$HOME/.vnc/xstartup" <<'EOF'
 #!/bin/sh

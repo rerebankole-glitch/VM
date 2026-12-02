@@ -15,6 +15,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tigervnc-standalone-server \
     tigervnc-common \
     icewm \
+    tint2 \
+    xdotool \
     lxterminal \
     pcmanfm \
     dillo \

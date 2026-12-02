@@ -246,6 +246,7 @@ const dom = {
     sharedFileInput: $("shared-file-input"),
     sharedReadInput: $("shared-read-input"),
     btnPull9p: $("btn-pull-9p"),
+    btnShareTheme: $("btn-share-theme"),
 
     netModeSelect: $("net-mode-select"),
     nicSelect: $("nic-select"),
@@ -2058,6 +2059,7 @@ function syncTransportState() {
         dom.btnSaveSnapshot.disabled = !running || state.savingFusion;
         dom.btnExportSnapshot.disabled = true;
         dom.btnPull9p.disabled = true;
+        dom.btnShareTheme.disabled = true;
         dom.btnSendSerial.disabled = true;
         dom.btnSendTextClipboard.disabled = true;
         return;
@@ -2098,6 +2100,7 @@ function syncTransportState() {
         dom.btnSaveSnapshot.disabled = !running || state.savingNovnc;
         dom.btnExportSnapshot.disabled = true;
         dom.btnPull9p.disabled = true;
+        dom.btnShareTheme.disabled = true;
         dom.btnSendSerial.disabled = true;
         dom.btnSendTextClipboard.disabled = !running;
         return;
@@ -2146,6 +2149,7 @@ function syncTransportState() {
     dom.btnSaveSnapshot.disabled = !snapAllowed;
     dom.btnExportSnapshot.disabled = !snapAllowed;
     dom.btnPull9p.disabled = !(running || paused) || !state.enable9p;
+    dom.btnShareTheme.disabled = !(running || paused) || !state.enable9p;
     dom.btnSendSerial.disabled = !running;
     dom.btnSendTextClipboard.disabled = !running;
 }
@@ -3063,6 +3067,23 @@ function bindEvents() {
         state.enable9p = e.target.checked;
         savePrefs();
         syncTransportState();
+    });
+
+    dom.btnShareTheme.addEventListener("click", async () => {
+        dom.btnShareTheme.disabled = true;
+        try {
+            for (const name of ["apply-theme.sh", "win11-wallpaper.jpg"]) {
+                const response = await fetch(`assets/desktop/${name}?v=1`);
+                if (!response.ok) throw new Error(`Could not load ${name} (${response.status}).`);
+                await engine.createSharedFile(name, new Uint8Array(await response.arrayBuffer()));
+            }
+            logEvent("Shared Windows 11-inspired theme files with the antiX guest.");
+            showAlert("Theme shared. Run the command shown above in the antiX terminal, then use Save VM to keep it.", { tone: "info", autoHideMs: 8000 });
+        } catch (err) {
+            showAlert(`Could not share theme: ${err?.message || err}. Boot with 9P enabled and try again.`);
+        } finally {
+            syncTransportState();
+        }
     });
 
     dom.sharedFileInput.addEventListener("change", async (e) => {

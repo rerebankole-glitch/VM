@@ -2715,3 +2715,11 @@ html[data-pointer="system"] .novnc-fallback-cursor { visibility: hidden !importa
     .console-controls-panel { max-width: calc(100vw - 20px); }
     .console-controls-panel button, .console-controls-panel select { padding: 5px; }
 }
+
+/* Keep the guest setup command readable at narrow console widths. */
+.theme-command {
+    display: block;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    margin: 8px 0;
+}

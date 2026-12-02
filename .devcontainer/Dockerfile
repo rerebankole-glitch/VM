@@ -4,6 +4,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     tigervnc-standalone-server \
     tigervnc-common \
     icewm \
+    tint2 \
+    xdotool \
     lxterminal \
     pcmanfm \
     firefox-esr \
