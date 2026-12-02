@@ -580,9 +580,11 @@ static int g_manual_cam = 0;
 
 static void render_gpu_raycaster(int vx, int vy, int vw, int vh) {
     if (!g_manual_cam) {
-        g_cam_ang = (int)((g_frame * 1) & 255);
-        g_cam_x = 8.0 + (double)fcos((int)(g_frame >> 1)) / 2400.0;
-        g_cam_y = 8.0 + (double)fsin((int)(g_frame >> 1)) / 2400.0;
+        /* Gentle demo orbit through the open centre of the maze, facing travel. */
+        int theta = (int)(g_frame >> 1);
+        g_cam_ang = (theta + 64) & 255;
+        g_cam_x = 8.0 + (double)fcos(theta) / 5000.0;
+        g_cam_y = 8.0 + (double)fsin(theta) / 5000.0;
     }
 
     /* Sky & floor gradient */
@@ -1171,14 +1173,29 @@ static const char SCANCODE_SHIFT_MAP[128] = {
     'Z','X','C','V','B','N','M','<','>','?', 0, '*', 0, ' '
 };
 
+/* Player radius kept out of wall cells so the camera never clips into geometry. */
+static int raycam_blocked(double x, double y) {
+    const double r = 0.22;
+    const double xs[2] = { x - r, x + r };
+    const double ys[2] = { y - r, y + r };
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            double cx = xs[i], cy = ys[j];
+            if (cx < 0.0 || cy < 0.0 || cx >= 16.0 || cy >= 16.0) return 1;
+            if (WORLD_MAP[(int)cy][(int)cx] != 0) return 1;
+        }
+    }
+    return 0;
+}
+
 static void move_raycaster_cam(double forward, int turn) {
     g_manual_cam = 1;
     g_cam_ang = (g_cam_ang + turn) & 255;
     if (forward != 0.0) {
         double nx = g_cam_x + ((double)fcos(g_cam_ang) / 4096.0) * forward;
         double ny = g_cam_y + ((double)fsin(g_cam_ang) / 4096.0) * forward;
-        if ((unsigned)(int)nx < 16 && WORLD_MAP[(int)g_cam_y][(int)nx] == 0) g_cam_x = nx;
-        if ((unsigned)(int)ny < 16 && WORLD_MAP[(int)ny][(int)g_cam_x] == 0) g_cam_y = ny;
+        if (!raycam_blocked(nx, g_cam_y)) g_cam_x = nx;
+        if (!raycam_blocked(g_cam_x, ny)) g_cam_y = ny;
     }
 }
 
@@ -1215,13 +1232,17 @@ static int poll_inputs(void) {
         if (sc == 0xE0) { g_ext_scancode = 1; continue; }
         if (g_ext_scancode) {
             g_ext_scancode = 0;
+            /* Arrow keys steer the raycaster whenever it is the active mode
+               and the command line is idle; Up still recalls shell history
+               when the game is not in control. */
+            int game = (g_cmd_len == 0 && g_gpu_mode == 1);
             if (sc == 0x48) {
-                if (g_cmd_len == 0 && g_gpu_mode == 1 && g_fullscreen_gpu) move_raycaster_cam(0.28, 0);
+                if (game) move_raycaster_cam(0.28, 0);
                 else if (g_last_cmd[0]) { kstrcpy(g_cmd_buf, g_last_cmd, sizeof(g_cmd_buf)); g_cmd_len = (int)kstrlen(g_cmd_buf); }
             }
-            else if (sc == 0x50) move_raycaster_cam(-0.25, 0);
-            else if (sc == 0x4B) move_raycaster_cam(0.0, -7);
-            else if (sc == 0x4D) move_raycaster_cam(0.0,  7);
+            else if (sc == 0x50) { if (game) move_raycaster_cam(-0.25, 0); }
+            else if (sc == 0x4B) { if (game) move_raycaster_cam(0.0, -7); }
+            else if (sc == 0x4D) { if (game) move_raycaster_cam(0.0,  7); }
             continue;
         }
 
@@ -1238,7 +1259,10 @@ static int poll_inputs(void) {
 
         if (sc < 128) {
             char ch = g_shift ? SCANCODE_SHIFT_MAP[sc] : SCANCODE_MAP[sc];
-            if (g_fullscreen_gpu && g_gpu_mode == 1) {
+            /* WASD steers the raycaster in windowed AND fullscreen mode while
+               the command line is empty; once a command is being typed the
+               letters go to the terminal as usual. */
+            if (g_cmd_len == 0 && g_gpu_mode == 1) {
                 if (ch == 'w' || ch == 'W') { move_raycaster_cam(0.28, 0); continue; }
                 if (ch == 's' || ch == 'S') { move_raycaster_cam(-0.25, 0); continue; }
                 if (ch == 'a' || ch == 'A') { move_raycaster_cam(0.0, -7); continue; }

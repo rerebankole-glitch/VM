@@ -2743,8 +2743,16 @@ function bindEvents() {
     dom.drawerBackdrop.addEventListener("click", () => setDrawerOpen(false));
 
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && !dom.settingsDrawer.hidden && !input.captured) {
+        if (e.key !== "Escape" || input.captured) return;
+        if (!dom.settingsDrawer.hidden) {
             setDrawerOpen(false);
+            return;
+        }
+        const t = e.target;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+        const active = qsa(".view.is-active")[0];
+        if (active && active.dataset.view && active.dataset.view !== "overview") {
+            switchView("overview");
         }
     });
 
