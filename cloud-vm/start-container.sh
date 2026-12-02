@@ -191,7 +191,7 @@ fusion_apply_bg() {
     xsetroot -solid "#0b1120" 2>/dev/null || true
 }
 fusion_apply_bg
-( sleep 3; fusion_apply_bg; sleep 4; fusion_apply_bg ) &
+( sleep 3; fusion_apply_bg ) &
 if command -v dbus-launch >/dev/null 2>&1; then
     exec dbus-launch --exit-with-session icewm-session
 fi
@@ -225,30 +225,21 @@ done
 # while the WebSocket still dies with close code 1011 (VNC server
 # unavailable). Passive /proc check only — a real connect+close makes
 # Xtigervnc count a security failure and blacklist 127.0.0.1.
-for _ in $(seq 1 60); do
-    if python3 -c "
-import os, sys
+python3 - <<'PYWAIT' || true
+import os, sys, time
 port_hex = '%04X' % int(os.environ.get('VNC_PORT', '45901'))
-ok = False
-for p in ('/proc/net/tcp', '/proc/net/tcp6'):
-    try:
-        with open(p) as f:
-            next(f, None)
-            for line in f:
-                c = line.split()
-                if len(c) > 3 and c[3] == '0A' and c[1].upper().endswith(':' + port_hex):
-                    ok = True
-                    break
-    except OSError:
-        pass
-    if ok:
-        break
-sys.exit(0 if ok else 1)
-" 2>/dev/null; then
-        break
-    fi
-    sleep 0.1
-done
+for _ in range(60):
+    for path in ('/proc/net/tcp', '/proc/net/tcp6'):
+        try:
+            with open(path) as f:
+                if any(len(c) > 3 and c[3] == '0A' and c[1].upper().endswith(':' + port_hex)
+                       for c in (line.split() for line in f)):
+                    sys.exit(0)
+        except OSError:
+            pass
+    time.sleep(0.1)
+sys.exit(1)
+PYWAIT
 
 DISPLAY=:1 "$HOME/.vnc/xstartup" >"$HOME/.vnc/session.log" 2>&1 &
 

@@ -356,6 +356,23 @@ export async function fetchVaultSaveMeta(
     }
 }
 
+/** Download the last manually saved home archive, not the live running VM. */
+export async function downloadVaultWorkspace(saveKey, {fetchImpl = globalThis.fetch, vaultUrl = NOVNC_VAULT_URL, ownerToken = ""} = {}) {
+    if (!saveKey || saveKey.length < 12) throw new Error("Cloud save key is missing.");
+    if (!ownerToken) throw new Error("Unlock the owner account before downloading.");
+    const res = await fetchImpl(`${vaultUrl}/load`, {
+        method: "GET", headers: {"X-Save-Key": saveKey, "X-Owner-Token": ownerToken}, cache: "no-store",
+    });
+    if (res.status === 404) throw new Error("No saved cloud workspace was found. Use Save VM first.");
+    if (res.status === 401 || res.status === 403) throw new Error("Owner authentication required. Unlock and try again.");
+    if (!res.ok) throw new Error(`Cloud backup download failed (HTTP ${res.status}).`);
+    const type = res.headers.get("content-type") || "";
+    if (!type.toLowerCase().startsWith("application/gzip")) throw new Error("The vault did not return a gzip archive.");
+    const archive = await res.blob();
+    if (!archive.size) throw new Error("The cloud backup archive is empty.");
+    return archive;
+}
+
 let cachedRfbClassPromise = null;
 
 async function loadRfbClass() {
@@ -369,18 +386,19 @@ function normalizeHostTelemetry(specs) {
     if (!specs || typeof specs !== "object") return null;
     const src = specs.host && typeof specs.host === "object" ? specs.host : specs;
     const limitMB = Number(src.containerRamLimitMB);
-    const ramTotalMB = limitMB > 0 ? limitMB : (Number(src.ramTotalMB) || 16384);
+    const ramTotalMB = limitMB > 0 ? limitMB : (Number(src.ramTotalMB) || 0);
     const ramUsedMB = limitMB > 0 && src.containerRamUsedMB != null
         ? Number(src.containerRamUsedMB)
-        : (src.ramUsedMB !== undefined
+        : (src.ramUsedMB != null
             ? Number(src.ramUsedMB)
-            : (src.ramAvailMB !== undefined ? Math.max(0, ramTotalMB - Number(src.ramAvailMB)) : 0));
-    const diskTotalGB = Number(src.diskTotalGB) || 50;
-    const diskUsedGB = src.diskUsedGB !== undefined
+            : (src.ramAvailMB != null ? Math.max(0, ramTotalMB - Number(src.ramAvailMB)) : 0));
+    const diskTotalGB = Number(src.diskTotalGB) || 0;
+    const diskUsedGB = src.diskUsedGB != null
         ? Number(src.diskUsedGB)
-        : (src.diskFreeGB !== undefined ? Math.max(0, Number((diskTotalGB - Number(src.diskFreeGB)).toFixed(1))) : 0);
+        : (src.diskFreeGB != null ? Math.max(0, Number((diskTotalGB - Number(src.diskFreeGB)).toFixed(1))) : 0);
     return {
-        cpus: Number(src.cpus || src.cpuCores) || 2,
+        cpus: Number(src.cpus || src.cpuCores) || 0,
+        cpuQuota: Number(src.containerCpuQuotaCores) > 0 ? Number(src.containerCpuQuotaCores) : null,
         cpuModel: src.cpuModel || "x86_64 Native Server CPU",
         ramTotalMB,
         ramUsedMB,
@@ -459,6 +477,14 @@ export class NoVncEngine extends EventTarget {
                     cache: "no-store",
                     signal,
                 });
+                if (res.status === 503) {
+                    const body = await res.json().catch(() => null);
+                    if (body?.code === "AUTH_SERVICE_UNAVAILABLE") {
+                        const error = new Error(body.error || "Owner verification is temporarily unavailable. Try again later.");
+                        error.code = "AUTH_SERVICE_UNAVAILABLE";
+                        throw error;
+                    }
+                }
                 if (res.status === 401) {
                     const authErr = new Error("Owner password session expired — please unlock again.");
                     authErr.code = "OWNER_AUTH_REQUIRED";
@@ -488,6 +514,7 @@ export class NoVncEngine extends EventTarget {
                     || signal?.aborted
                     || err?.code === "CODESPACE_SLEEPING"
                     || err?.code === "OWNER_AUTH_REQUIRED"
+                    || err?.code === "AUTH_SERVICE_UNAVAILABLE"
                 ) {
                     throw err;
                 }

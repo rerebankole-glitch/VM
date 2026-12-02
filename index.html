@@ -592,6 +592,11 @@
 <h2 class="view-title">Snapshots — Save, Restore &amp; Export</h2>
 <!-- Section 5: Snapshots -->
                 <section class="panel-group">
+                    <div class="group-head"><h3>Cloud workspace backup</h3></div>
+                    <p class="field-hint">Download your last manually saved cloud home as a private archive. It does not include unsaved work or running programs.</p>
+                    <button type="button" class="btn btn-xs" id="btn-download-cloud-backup">Download saved workspace</button>
+                </section>
+                <section class="panel-group">
                     <div class="group-head">
                         <h3>WASM Machine Snapshots</h3>
                     </div>
@@ -711,7 +716,7 @@
             <div class="status-metrics">
                 <span title="CPU status" id="metric-cpu">CPU —</span>
                 <span class="sep" aria-hidden="true">·</span>
-                <span title="Memory quota" id="metric-ram">RAM 16 GB</span>
+                <span title="Memory quota" id="metric-ram">RAM —</span>
                 <span class="sep" aria-hidden="true">·</span>
                 <span title="Persistent storage" id="metric-ssd">Vault Ready</span>
                 <span class="sep" aria-hidden="true">·</span>
@@ -739,6 +744,6 @@
     </div>
 
     <script src="assets/v86/libv86.js?v=mouse-3"></script>
-    <script type="module" src="app/app.js?v=restore-guard-1"></script>
+    <script type="module" src="app/app.js?v=vm-update-1"></script>
 </body>
 </html>

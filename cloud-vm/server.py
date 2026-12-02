@@ -66,7 +66,9 @@ async def verify_owner_access(request: web.Request) -> bool:
     """Verify Owner Token against Supabase Vault (cached 60s for zero WebSocket latency)."""
     token = extract_owner_token(request)
     now = time.monotonic()
-    if token and VERIFIED_TOKENS.get(token, 0) > now:
+    if not token:
+        return False
+    if VERIFIED_TOKENS.get(token, 0) > now:
         return True
 
     headers = {"Accept": "application/json", "User-Agent": "antiX-CloudGate/2.0"}
@@ -76,17 +78,27 @@ async def verify_owner_access(request: web.Request) -> bool:
     try:
         async with ClientSession(timeout=ClientTimeout(total=6)) as session:
             async with session.get(f"{SAVE_VAULT_URL}/auth-verify", headers=headers) as resp:
+                if resp.status >= 500:
+                    request["owner_auth_unavailable"] = True
+                    return False
                 data = await resp.json(content_type=None)
-                if resp.status == 200 and data and data.get("valid") is True:
-                    if token and data.get("initialized"):
-                        VERIFIED_TOKENS[token] = now + 60.0
-                        if len(VERIFIED_TOKENS) > 128:
-                            VERIFIED_TOKENS.clear()
+                if (resp.status == 200 and data and data.get("valid") is True
+                        and data.get("initialized") is True):
+                    VERIFIED_TOKENS[token] = now + 60.0
+                    if len(VERIFIED_TOKENS) > 128:
+                        VERIFIED_TOKENS.clear()
                     return True
                 return False
     except Exception:
-        # Fail-closed if a token check explicitly errored when token is missing, else allow transient retry
-        return bool(token and token.startswith("axtok_"))
+        # A token prefix is not proof of authentication. Fail closed during outages.
+        request["owner_auth_unavailable"] = True
+        return False
+
+
+def owner_auth_error(request: web.Request) -> web.Response:
+    if request.get("owner_auth_unavailable"):
+        return web.json_response({"ok": False, "code": "AUTH_SERVICE_UNAVAILABLE", "error": "Owner verification is temporarily unavailable. Try again later."}, status=503)
+    return web.json_response({"ok": False, "error": "Owner password required."}, status=401)
 
 
 def extract_upstream_codespace(request: web.Request) -> str:
@@ -221,6 +233,26 @@ def read_cgroup_mem() -> dict:
     return info
 
 
+def read_cgroup_cpu() -> dict:
+    """Report the container CPU quota separately from host-visible cores."""
+    try:
+        with open("/sys/fs/cgroup/cpu.max", encoding="utf-8") as f:
+            quota, period = f.read().split()[:2]
+        if quota != "max" and int(quota) > 0 and int(period) > 0:
+            return {"containerCpuQuotaCores": round(int(quota) / int(period), 3)}
+    except (OSError, ValueError, IndexError):
+        try:
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", encoding="utf-8") as f:
+                quota = int(f.read())
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="utf-8") as f:
+                period = int(f.read())
+            if quota > 0 and period > 0:
+                return {"containerCpuQuotaCores": round(quota / period, 3)}
+        except (OSError, ValueError):
+            pass
+    return {"containerCpuQuotaCores": None}
+
+
 # Rolling log of WebSocket handshake outcomes (no secrets) so a client-side
 # "close 1006" can be matched against what the server actually did.
 WS_LOG: list[dict] = []
@@ -238,8 +270,9 @@ def ws_log(entry: dict) -> None:
 # ---------------------------------------------------------------------------
 GPU_INFO: dict = {
     "ok": False,
-    "probing": True,
+    "probing": False,
     "software": True,
+    "note": "GPU information is available on demand via glxinfo",
     "renderer": None,
     "version": None,
     "fps": None,
@@ -339,8 +372,8 @@ def read_host_specs() -> dict:
     except OSError:
         pass
 
-    ram_total_mb = 8192
-    ram_avail_mb = 7000
+    ram_total_mb = None
+    ram_avail_mb = None
     try:
         mem = {}
         with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
@@ -355,8 +388,8 @@ def read_host_specs() -> dict:
     except OSError:
         pass
 
-    disk_total_gb = 32.0
-    disk_free_gb = 28.0
+    disk_total_gb = None
+    disk_free_gb = None
     try:
         os.makedirs(HOME_DIR, exist_ok=True)
         usage = shutil.disk_usage(HOME_DIR)
@@ -365,7 +398,7 @@ def read_host_specs() -> dict:
     except OSError:
         pass
 
-    loadavg = [0.0, 0.0, 0.0]
+    loadavg = None
     try:
         loadavg = [round(x, 2) for x in os.getloadavg()]
     except OSError:
@@ -379,11 +412,12 @@ def read_host_specs() -> dict:
         "cpuModel": cpu_model,
         "ramTotalMB": ram_total_mb,
         "ramAvailMB": ram_avail_mb,
-        "ramUsedMB": max(0, ram_total_mb - ram_avail_mb),
+        "ramUsedMB": max(0, ram_total_mb - ram_avail_mb) if ram_total_mb is not None and ram_avail_mb is not None else None,
         **read_cgroup_mem(),
+        **read_cgroup_cpu(),
         "diskTotalGB": disk_total_gb,
         "diskFreeGB": disk_free_gb,
-        "diskUsedGB": round(max(0.0, disk_total_gb - disk_free_gb), 1),
+        "diskUsedGB": round(max(0.0, disk_total_gb - disk_free_gb), 1) if disk_total_gb is not None and disk_free_gb is not None else None,
         "loadavg": loadavg,
         "uptimeSeconds": round(time.time() - BOOTED_AT, 1),
         "gpu": dict(GPU_INFO),
@@ -496,7 +530,7 @@ async def handle_wake(request: web.Request) -> web.Response:
     has_token = bool(extract_owner_token(request))
     if not await verify_owner_access(request):
         ws_log({"stage": "wake", "result": "401", "hasToken": has_token})
-        return web.json_response({"ok": False, "error": "Owner password required."}, status=401)
+        return owner_auth_error(request)
 
     upstream = extract_upstream_codespace(request)
     if upstream:
@@ -536,7 +570,7 @@ async def handle_wake(request: web.Request) -> web.Response:
 
 async def handle_save(request: web.Request) -> web.Response:
     if not await verify_owner_access(request):
-        return web.json_response({"ok": False, "error": "Owner password required."}, status=401)
+        return owner_auth_error(request)
 
     upstream = extract_upstream_codespace(request)
     if upstream:
@@ -567,7 +601,7 @@ async def handle_save(request: web.Request) -> web.Response:
 
 async def handle_restore(request: web.Request) -> web.Response:
     if not await verify_owner_access(request):
-        return web.json_response({"ok": False, "error": "Owner password required."}, status=401)
+        return owner_auth_error(request)
 
     upstream = extract_upstream_codespace(request)
     if upstream:
@@ -592,7 +626,7 @@ async def handle_restore(request: web.Request) -> web.Response:
 async def handle_exec(request: web.Request) -> web.Response:
     """Owner-authenticated real Linux bash command execution for FusionOS Terminal."""
     if not await verify_owner_access(request):
-        return web.json_response({"ok": False, "error": "Owner password required."}, status=401)
+        return owner_auth_error(request)
 
     upstream = extract_upstream_codespace(request)
     if upstream:
@@ -654,7 +688,7 @@ async def handle_exec(request: web.Request) -> web.Response:
 async def handle_fs(request: web.Request) -> web.Response:
     """Owner-authenticated file explorer & editor API inside HOME_DIR for FusionOS."""
     if not await verify_owner_access(request):
-        return web.json_response({"ok": False, "error": "Owner password required."}, status=401)
+        return owner_auth_error(request)
 
     upstream = extract_upstream_codespace(request)
     if upstream:
@@ -794,6 +828,8 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
     meta = _ws_req_meta(request)
     if not await verify_owner_access(request):
         ws_log({"stage": "gate", "result": "401", "hasToken": has_token, **meta})
+        if request.get("owner_auth_unavailable"):
+            raise web.HTTPServiceUnavailable(text="Owner verification temporarily unavailable.")
         raise web.HTTPUnauthorized(text="Owner password required.")
 
     protocols = []
@@ -992,7 +1028,9 @@ def create_app() -> web.Application:
 
     async def _start_guard(a: web.Application) -> None:
         a["detectorGuard"] = asyncio.create_task(_detector_guard(a))
-        a["gpuProbe"] = asyncio.create_task(_probe_gpu_later())
+        if os.environ.get("GPU_PROBE_ON_START") == "1":
+            GPU_INFO["probing"] = True
+            a["gpuProbe"] = asyncio.create_task(_probe_gpu_later())
         a["desktopGuard"] = asyncio.create_task(_desktop_guard(a))
 
     async def _stop_guard(a: web.Application) -> None:

@@ -59,10 +59,11 @@ import {
     RENDER_DEFAULT_URL,
     buildBridgedCodespaceEndpoint,
     fetchVaultSaveMeta,
+    downloadVaultWorkspace,
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
     wakeOrDiscoverGithubCodespace,
-} from "./novnc.js?restore-guard=1";
+} from "./novnc.js?vm-update=1";
 import { SessionStore, autoSaveIdFor } from "./sessions.js";
 import {
     fetchWithProgress,
@@ -268,6 +269,7 @@ const dom = {
     snapshotNameInput: $("snapshot-name-input"),
     btnSaveSnapshot: $("btn-save-snapshot"),
     btnExportSnapshot: $("btn-export-snapshot"),
+    btnDownloadCloudBackup: $("btn-download-cloud-backup"),
     importSnapshotInput: $("import-snapshot-input"),
     snapshotList: $("snapshot-list"),
 
@@ -357,6 +359,7 @@ const state = {
     novncUrl: resolveProviderRawUrl(initialProvider, savedPrefs.renderUrl || defaultRenderUrl, savedCodespaceUrl),
     novncSaveKey: getOrCreateSaveKey(savedPrefs.novncSaveKey || ""),
     novncCloudMeta: null,
+    novncVaultStatus: "unknown",
     savingNovnc: false,
     novncRestoreFailed: false,
     savingFusion: false,
@@ -513,6 +516,7 @@ async function refreshNoVncVaultMeta() {
         const res = await fetchVaultSaveMeta(state.novncSaveKey, {
             ownerToken: state.ownerToken,
         });
+        state.novncVaultStatus = res.ok ? (res.exists ? "saved" : "empty") : "unavailable";
         state.novncCloudMeta = res.exists ? res.meta : null;
         syncSavedVmButtons();
         return state.novncCloudMeta;
@@ -1196,7 +1200,7 @@ function syncSavedVmButtons() {
             const stamp = new Date(state.novncCloudMeta.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
             dom.savedVmBanner.hidden = false;
             dom.savedVmText.textContent =
-                `Cloud Save ready (${fmtBytes(state.novncCloudMeta.sizeBytes)} · ${stamp}) — Boot auto-restores in <3s`;
+                `Cloud Save ready (${fmtBytes(state.novncCloudMeta.sizeBytes)} · ${stamp}) — Boot attempts restore`;
             dom.btnBoot.textContent = "Boot & Restore";
             dom.btnBoot.title = "Connect to cloud Linux and restore your saved workspace";
             dom.btnHeroBoot.textContent = "Open Cloud Desktop & Restore";
@@ -1211,7 +1215,7 @@ function syncSavedVmButtons() {
             dom.btnHeroColdBoot.hidden = true;
             dom.btnHeroColdBoot.textContent = "Clean Boot";
             if (!state.lastSavedAt) {
-                dom.metricSave.textContent = "Manual Cloud Save";
+                dom.metricSave.textContent = state.novncVaultStatus === "unavailable" ? "Vault status unavailable" : "Manual Cloud Save";
             }
         }
         dom.btnHeroResume.hidden = true;
@@ -1632,7 +1636,7 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
                 onStatus: (msg) => showLoading(msg, ep.hostLabel || ep.host, 0.72),
             });
         } catch (primaryErr) {
-            if (primaryErr?.code === "OWNER_AUTH_REQUIRED" || /OWNER_AUTH_REQUIRED/i.test(primaryErr?.message || "")) {
+            if (primaryErr?.code === "AUTH_SERVICE_UNAVAILABLE" || primaryErr?.code === "OWNER_AUTH_REQUIRED" || /OWNER_AUTH_REQUIRED/i.test(primaryErr?.message || "")) {
                 throw primaryErr;
             }
             // Smart Auto-Fallback: If GitHub Codespace is turned off/asleep, seamlessly boot on Render Cloud!
@@ -1678,6 +1682,7 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
             dom.metricSave.textContent = "Cloud restored";
             logEvent(`Connected noVNC (${activeHost}) + restored /home/demo in ${elapsedSec}s`);
         } else {
+            if (res?.wakeInfo?.restore?.exists === false) dom.metricSave.textContent = "No cloud save";
             logEvent(`Connected noVNC (${activeHost}) in ${elapsedSec}s`);
         }
         dom.metricStream.textContent = `noVNC WSS · ${activeHost}`;
@@ -1724,6 +1729,7 @@ async function saveNoVncCloudState({ label = "" } = {}) {
         state.lastSavedAt = Date.now();
         const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const bytes = res?.sizeBytes || res?.vault?.meta?.sizeBytes || 0;
+        state.novncVaultStatus = "saved";
         state.novncCloudMeta = res?.vault?.meta || {
             sizeBytes: bytes,
             savedAt: new Date().toISOString(),
@@ -2294,7 +2300,9 @@ novncEngine.addEventListener("metrics", (e) => {
     dom.metricUptime.textContent = fmtDuration(uptime);
     if (host) {
         const loadPart = Array.isArray(host.loadavg) ? ` · load ${Number(host.loadavg[0] || 0).toFixed(2)}` : "";
-        dom.metricCpu.textContent = `${host.cpus || 2}× Native x86_64${loadPart}`;
+        dom.metricCpu.textContent = host.cpuQuota
+            ? `CPU quota ${host.cpuQuota}${host.loadavg ? ` · host load ${Number(host.loadavg[0]).toFixed(2)}` : ""}`
+            : (host.cpus ? `${host.cpus} host cores${loadPart}` : "CPU quota unknown");
         if (host.ramTotalMB) {
             if (host.ramTotalMB >= 32768) {
                 const freeGB = Math.max(0, Math.round((host.ramTotalMB - (host.ramUsedMB || 0)) / 1024));
@@ -2311,7 +2319,7 @@ novncEngine.addEventListener("metrics", (e) => {
                 : `SSD ${host.diskUsedGB || 0}G / ${host.diskTotalGB}G`;
         }
     } else {
-        dom.metricCpu.textContent = "2× Native x86_64";
+        dom.metricCpu.textContent = "CPU quota unknown";
     }
 });
 
@@ -2320,6 +2328,12 @@ novncEngine.addEventListener("clipboard", (e) => {
     if (text && navigator?.clipboard?.writeText) {
         navigator.clipboard.writeText(text).catch(() => {});
     }
+});
+
+novncEngine.addEventListener("disconnected", () => {
+    dom.metricStream.textContent = "Cloud disconnected";
+    dom.metricCpu.textContent = "CPU —";
+    dom.metricRam.textContent = "RAM —";
 });
 
 novncEngine.addEventListener("error", (e) => {
@@ -3241,6 +3255,19 @@ function bindEvents() {
     dom.relayUrlInput.addEventListener("input", (e) => {
         state.relayUrl = e.target.value.trim();
         savePrefs();
+    });
+
+    dom.btnDownloadCloudBackup.addEventListener("click", async () => {
+        dom.btnDownloadCloudBackup.disabled = true;
+        try {
+            const archive = await downloadVaultWorkspace(state.novncSaveKey, {ownerToken: state.ownerToken});
+            downloadBlob(archive, `cloud-workspace-${new Date().toISOString().slice(0, 10)}.tar.gz`);
+            showAlert("Downloaded the last saved cloud workspace. Unsaved changes and running programs are not included.", {tone:"info", autoHideMs:6500});
+        } catch (err) {
+            showAlert(err?.message || "Could not download the cloud backup.");
+        } finally {
+            dom.btnDownloadCloudBackup.disabled = false;
+        }
     });
 
     // Named Snapshots

@@ -6,7 +6,7 @@ import { NoVncEngine } from '../app/novnc.js';
 async function connect(endpointUrl) {
     const instances = [];
     const fetchImpl = async url => new Response(JSON.stringify(url.includes('/api/health')
-        ? {ok: true, ramTotalMB: 65536, ramUsedMB: 1000, containerRamLimitMB: 512, containerRamUsedMB: 300}
+        ? {ok: true, ramTotalMB: 65536, ramUsedMB: 1000, containerRamLimitMB: 512, containerRamUsedMB: 300, containerCpuQuotaCores: 0.1}
         : {ok: true, vncReady: true}), {status: 200, headers: {'Content-Type': 'application/json'}});
     const rfbFactory = () => {
         const listeners = new Map();
@@ -33,6 +33,7 @@ test('Render stream uses bounded resize and reports actual cgroup memory', async
     assert.equal(rfb.resizeSession, true);
     assert.equal(metrics.host.ramTotalMB, 512);
     assert.equal(metrics.host.ramUsedMB, 300);
+    assert.equal(metrics.host.cpuQuota, 0.1);
     await engine.stop();
 });
 
@@ -63,4 +64,15 @@ test('VNC WebSocket skips the extra compression layer without altering RFB encod
     assert.match(handler, /writer\.write\(msg\.data\)/);
     assert.match(handler, /ws\.send_bytes\(chunk\)/);
     assert.match(handler, /getattr\(ws, "close_reason", None\)/);
+});
+
+
+test('cloud startup avoids optional GPU probe and repeated Python interpreter startups', () => {
+    const server = readFileSync('cloud-vm/server.py', 'utf8');
+    assert.match(server, /os\.environ\.get\("GPU_PROBE_ON_START"\) == "1"/);
+    const startup = readFileSync('cloud-vm/start-container.sh', 'utf8');
+    const wait = startup.slice(startup.indexOf('# The X11 socket'), startup.indexOf('DISPLAY=:1 "$HOME/.vnc/xstartup"'));
+    assert.match(wait, /python3 - <<'PYWAIT'/);
+    assert.match(wait, /for _ in range\(60\)/);
+    assert.doesNotMatch(wait, /for _ in \$\(seq 1 60\)/);
 });

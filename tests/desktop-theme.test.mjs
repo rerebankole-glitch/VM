@@ -43,7 +43,7 @@ test('theme enables centered panel only when its required tools exist', () => {
         assert.match(readFileSync(join(home, '.icewm/preferences'), 'utf8'), /KeyWinTileLeft="Super\+Left"/);
         const panel = readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8');
         assert.match(panel, /button_lclick_command = ".*open-start"/);
-        assert.match(panel, /panel_items = PPLT/);
+        assert.match(panel, /panel_items = PPP?LT/);
         assert.match(panel, /button_tooltip = Search apps/);
         assert.match(panel, /task_active_background_id = 3/);
         assert.match(panel, /task_background_id = 4/);
@@ -233,6 +233,9 @@ if [ "$#" = 1 ]; then cat "$HOME/state"; else printf "%s\n" "$*" > "$HOME/result
         const panel = readFileSync(join(home, '.config/tint2/win11-base.tint2rc'), 'utf8');
         assert.match(panel, /panel_items = FSPCP/);
         assert.match(panel, /button_lclick_command = ".*show-desktop"/);
+        const center = readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8');
+        assert.match(center, /panel_items = PPPLT/);
+        assert.match(center, /button_lclick_command = icesh windowlist/);
         for (const [state, target] of [['desktop 0', 'desktop 1'], ['desktop 1', 'desktop 0']]) {
             writeFileSync(join(home, 'state'), state);
             execFileSync('sh', [join(base, 'show-desktop')], {env});

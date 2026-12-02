@@ -11,6 +11,7 @@ import {
     NoVncEngine,
     RENDER_DEFAULT_URL,
     buildBridgedCodespaceEndpoint,
+    downloadVaultWorkspace,
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
     wakeOrDiscoverGithubCodespace,
@@ -579,4 +580,29 @@ test('cloud save surfaces restore failure and sends override only when explicitl
     assert.equal(requests[0].headers['X-Allow-Overwrite-After-Restore-Failure'], undefined);
     assert.equal((await engine.saveWorkspace({allowOverwriteAfterRestoreFailure:true})).sizeBytes, 10);
     assert.equal(requests[1].headers['X-Allow-Overwrite-After-Restore-Failure'], 'yes');
+});
+
+
+test('workspace export downloads only the authenticated saved archive and fails safely', async () => {
+    const requests = [];
+    const good = async (url, init) => {
+        requests.push({url, init});
+        return new Response(new Uint8Array([31,139,8]), {status:200, headers:{'Content-Type':'application/gzip'}});
+    };
+    const key = 'axvm_0123456789abcdef';
+    const blob = await downloadVaultWorkspace(key, {fetchImpl:good, ownerToken:'owner', vaultUrl:'https://vault.test'});
+    assert.equal(blob.size, 3);
+    assert.deepEqual(requests[0].init.headers, {'X-Save-Key':key, 'X-Owner-Token':'owner'});
+    assert.equal(requests[0].url, 'https://vault.test/load');
+    await assert.rejects(() => downloadVaultWorkspace(key, {fetchImpl:good}), /Unlock/);
+    await assert.rejects(() => downloadVaultWorkspace(key, {ownerToken:'owner', fetchImpl:async () => new Response('', {status:404})}), /No saved/);
+    await assert.rejects(() => downloadVaultWorkspace(key, {ownerToken:'owner', fetchImpl:async () => new Response('html', {status:200, headers:{'Content-Type':'text/html'}})}), /gzip/);
+});
+
+test('cloud wake clearly reports authentication verification outages without retrying or falling back', async () => {
+    let calls = 0;
+    const engine = new NoVncEngine({fetchImpl:async () => {calls++; return new Response(JSON.stringify({code:'AUTH_SERVICE_UNAVAILABLE', error:'Verification unavailable'}), {status:503});}});
+    const endpoint = normalizeNoVncEndpoint('https://antix-novnc-vm.onrender.com');
+    await assert.rejects(() => engine.wakeBackend(endpoint, 'axvm_0123456789abcdef', {ownerToken:'test'}), error => error.code === 'AUTH_SERVICE_UNAVAILABLE');
+    assert.equal(calls, 1);
 });

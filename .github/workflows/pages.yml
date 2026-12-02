@@ -89,7 +89,10 @@ jobs:
                       fi
                   done
             - name: Check cloud restore safety
-              run: /usr/bin/python3 tests/cloud-restore-integration.py
+              run: |
+                  /usr/bin/python3 tests/cloud-restore-integration.py
+                  /usr/bin/python3 tests/cloud-auth-integration.py
+                  /usr/bin/python3 tests/cloud-startup-integration.py
             - name: Save desktop screenshots
               if: always()
               uses: actions/upload-artifact@v4

@@ -192,6 +192,9 @@ DESKTOP
         break
     fi
 done
+cat > "$BASE/windows.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#dcecff" stroke-width="2" stroke-linejoin="round"><rect x="4" y="8" width="15" height="16" rx="2"/><rect x="12" y="5" width="16" height="17" rx="2" fill="#202127"/><path d="M15 9h10"/></svg>
+SVG
 cat > "$BASE/start.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path fill="#78b9ff" d="M3 3h12v12H3zm14 0h12v12H17zM3 17h12v12H3zm14 0h12v12H17z"/></svg>
 SVG
@@ -223,6 +226,18 @@ button_padding = 4 4 0
 button_max_icon_size = 24
 button_background_id = 2
 button_lclick_command = \"$BASE/show-desktop\""
+fi
+WINDOW_LIST_ITEM=""
+WINDOW_LIST_CONFIG=""
+if command -v icesh >/dev/null 2>&1; then
+    WINDOW_LIST_ITEM=P
+    WINDOW_LIST_CONFIG="button = new
+button_icon = $BASE/windows.svg
+button_tooltip = All open windows
+button_padding = 8 4 0
+button_max_icon_size = 24
+button_background_id = 2
+button_lclick_command = icesh windowlist"
 fi
 # Full-width clock/tray layer reserves space for maximized windows.
 cat > "$HOME/.config/tint2/win11-base.tint2rc" <<PANEL
@@ -305,7 +320,7 @@ rounded = 6
 border_width = 1
 background_color = #303139 100
 border_color = #595a65 100
-panel_items = PPLT
+panel_items = PP${WINDOW_LIST_ITEM}LT
 panel_size = 52% 48
 panel_position = bottom center horizontal
 panel_shrink = 1
@@ -329,6 +344,7 @@ button_padding = 8 4 0
 button_max_icon_size = 24
 button_background_id = 2
 button_lclick_command = "$BASE/open-start"
+${WINDOW_LIST_CONFIG}
 launcher_item_app = $BASE/files.desktop
 launcher_item_app = $BASE/terminal.desktop
 ${BROWSER_DESKTOP:+launcher_item_app = $BROWSER_DESKTOP}

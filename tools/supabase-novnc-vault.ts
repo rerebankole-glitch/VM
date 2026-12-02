@@ -118,7 +118,7 @@ async function signOwnerToken(secretHex: string, nowMs = Date.now()): Promise<{ 
 }
 
 async function verifyOwnerToken(token: string, cfg: OwnerAuthConfig | null): Promise<boolean> {
-  if (!cfg) return true; // Before owner sets password for the very first time
+  if (!cfg) return false; // Before owner sets password for the very first time
   const clean = (token || "").trim();
   if (!clean.startsWith("axtok_")) return false;
   const body = clean.slice("axtok_".length);
@@ -139,11 +139,16 @@ async function loadOwnerConfig(supabaseUrl: string, authHeaders: Record<string, 
     method: "GET",
     headers: authHeaders,
   });
-  if (!res.ok) {
+  if (res.status === 404) {
     await res.body?.cancel().catch(() => {});
     return null;
   }
-  return await res.json().catch(() => null);
+  if (!res.ok) throw new Error("Owner configuration unavailable");
+  const cfg = await res.json();
+  if (!cfg || typeof cfg.secretHex !== "string" || typeof cfg.passwordHashHex !== "string" || typeof cfg.saltHex !== "string") {
+    throw new Error("Owner configuration invalid");
+  }
+  return cfg;
 }
 
 async function saveOwnerConfig(
@@ -222,7 +227,7 @@ Deno.serve(async (req: Request) => {
   if (route === "auth-verify" && (req.method === "GET" || req.method === "POST")) {
     const cfg = await loadOwnerConfig(supabaseUrl, authHeaders);
     if (!cfg) {
-      return json(200, { ok: true, initialized: false, valid: true });
+      return json(200, { ok: true, initialized: false, valid: false });
     }
     const token = extractOwnerToken(req, url);
     const valid = await verifyOwnerToken(token, cfg);
@@ -304,6 +309,10 @@ Deno.serve(async (req: Request) => {
       updatedAt: new Date().toISOString(),
     };
     const up = await saveOwnerConfig(supabaseUrl, authHeaders, nextCfg, true);
+    if (!up.ok) {
+      await up.body?.cancel().catch(() => {});
+      return json(502, { ok: false, error: "Could not update owner password. Try again." });
+    }
     await up.body?.cancel().catch(() => {});
     const signed = await signOwnerToken(secretHex);
     return json(200, { ok: true, changed: true, ...signed });
@@ -313,7 +322,7 @@ Deno.serve(async (req: Request) => {
   if (route === "fusion-save" || route === "fusion-load") {
     const cfg = await loadOwnerConfig(supabaseUrl, authHeaders);
     const ownerTok = extractOwnerToken(req, url);
-    if (cfg && !(await verifyOwnerToken(ownerTok, cfg))) {
+    if (!cfg || !(await verifyOwnerToken(ownerTok, cfg))) {
       return json(401, { ok: false, error: "Owner unlock required." });
     }
     const saveKey = extractSaveKey(req, url);
@@ -353,6 +362,12 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // Require a verified owner for every workspace metadata/read/write request.
+  const ownerCfg = await loadOwnerConfig(supabaseUrl, authHeaders);
+  if (!ownerCfg || !(await verifyOwnerToken(extractOwnerToken(req, url), ownerCfg))) {
+    return json(401, { ok: false, error: "Owner unlock required." });
+  }
+
   // ---------------- Cloud Linux tar.gz Save Vault Routes ----------------
   const saveKey = extractSaveKey(req, url);
   if (!saveKey) {
@@ -373,7 +388,8 @@ Deno.serve(async (req: Request) => {
     });
     if (!metaRes.ok) {
       await metaRes.body?.cancel().catch(() => {});
-      return json(200, { ok: true, exists: false });
+      if (metaRes.status === 404) return json(200, { ok: true, exists: false });
+      return json(502, { ok: false, error: "Cloud storage could not be reached." });
     }
     const meta = await metaRes.json().catch(() => null);
     return json(200, { ok: true, exists: true, meta, ...(meta || {}) });
@@ -428,7 +444,8 @@ Deno.serve(async (req: Request) => {
     });
     if (!dlRes.ok) {
       await dlRes.body?.cancel().catch(() => {});
-      return json(404, { ok: false, exists: false, error: "No saved VM state for this key yet." });
+      if (dlRes.status === 404) return json(404, { ok: false, exists: false, error: "No saved VM state for this key yet." });
+      return json(502, { ok: false, error: "Cloud storage could not be reached." });
     }
     return new Response(dlRes.body, {
       status: 200,

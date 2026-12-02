@@ -117,6 +117,10 @@ def main():
             center = centered[0]
             assert center['X'] >= 0 and center['X'] + center['WIDTH'] <= width - 100, center
             shot(f'taskbar-{width}x{height}.png')
+            run('icesh', 'windowlist', env=env)
+            list_window = window('Window list')
+            run('xdotool', 'windowactivate', '--sync', list_window)
+            run('xdotool', 'key', 'Escape')
             for filename, title, argv in [
                 ('start', 'Linux Start Menu', [str(ROOT / 'assets/desktop/start-menu.py')]),
                 ('quick', 'Linux Quick settings', [str(ROOT / 'assets/desktop/flyouts.py'), 'quick']),

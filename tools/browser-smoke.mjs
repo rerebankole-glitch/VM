@@ -322,7 +322,7 @@ try {
     const pastePage = await pasteContext.newPage();
     await pastePage.addInitScript(() => localStorage.setItem("antix-webvm:owner-auth-token:v1", "smoke-token"));
     await pastePage.route("**/functions/v1/novnc-save-vault/**", route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, initialized:true, authenticated:true, exists:false}) }));
-    await pastePage.route('**/app/novnc.js?restore-guard=1', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
+    await pastePage.route('**/app/novnc.js?vm-update=1', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
         export * from './novnc.js?original=1';
         import { NoVncEngine as Base } from './novnc.js?original=1';
         export class NoVncEngine extends Base {
@@ -378,6 +378,29 @@ try {
     await pastePage.evaluate(() => document.exitFullscreen());
     await pasteContext.close();
 
+    // Backup is the already-saved cloud archive, not a fresh save request.
+    const backupContext = await browser.newContext({viewport:{width:900,height:700}, acceptDownloads:true});
+    const backupPage = await backupContext.newPage();
+    let cloudLoads = 0;
+    await backupPage.addInitScript(() => localStorage.setItem("antix-webvm:owner-auth-token:v1", "smoke-token"));
+    await backupPage.route("**/functions/v1/novnc-save-vault/**", route => {
+        if (route.request().url().endsWith('/load')) {
+            cloudLoads++;
+            assert.equal(route.request().headers()['x-owner-token'], 'smoke-token');
+            return route.fulfill({status:200, headers:{'content-type':'application/gzip', 'access-control-allow-origin':'*'}, body:Buffer.from([31,139,8])});
+        }
+        return route.fulfill({status:200, contentType:'application/json', body:JSON.stringify({ok:true, initialized:true, authenticated:true, exists:false})});
+    });
+    await backupPage.goto(baseUrl, {waitUntil:'networkidle'});
+    await backupPage.click('[data-nav="snapshots"]');
+    const downloadPromise = backupPage.waitForEvent('download');
+    await backupPage.click('#btn-download-cloud-backup');
+    const backup = await downloadPromise;
+    assert.match(backup.suggestedFilename(), /^cloud-workspace-.*\.tar\.gz$/);
+    assert.equal(cloudLoads, 1);
+    assert.match(await backupPage.textContent('#alert-text'), /Unsaved changes/);
+    await backupContext.close();
+
     // A failed restore must be visible and saving must require an explicit
     // overwrite confirmation, including failures reported by another tab.
     for (const warningOnWake of [true, false]) {
@@ -385,7 +408,7 @@ try {
         const guardPage = await ctx.newPage();
         await guardPage.addInitScript(() => localStorage.setItem("antix-webvm:owner-auth-token:v1", "smoke-token"));
         await guardPage.route("**/functions/v1/novnc-save-vault/**", route => route.fulfill({status:200, contentType:'application/json', body:JSON.stringify({ok:true, initialized:true, authenticated:true, exists:false})}));
-        await guardPage.route('**/app/novnc.js?restore-guard=1', route => route.fulfill({status:200, contentType:'text/javascript', body: `
+        await guardPage.route('**/app/novnc.js?vm-update=1', route => route.fulfill({status:200, contentType:'text/javascript', body: `
             export * from './novnc.js?original=1';
             import { NoVncEngine as Base } from './novnc.js?original=1';
             export class NoVncEngine extends Base {

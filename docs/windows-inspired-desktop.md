@@ -57,3 +57,13 @@ This is a lightweight Linux approximation, not a complete Windows shell. There i
 Boot attempts to restore the saved cloud home. If the vault or restore fails, the desktop can still connect, but it may show a fresh or partially restored home. The website displays a warning and asks before an explicit **Save VM** can replace the saved copy. The server also blocks an ordinary save after a known restore failure, including from another tab connected to the same server; confirming the overwrite bypasses that block. No automatic save was added.
 
 To retry, disconnect and Boot again. Retrying a restore may replace files in the current session, so preserve new work separately first. The guard is a safety net, not a backup or a guarantee: failure state is held in server memory and is not shared across different servers or retained after a restart. It protects only failures the service detects, not changes or files it cannot save.
+
+## Cloud backup and VM responsiveness
+
+**Snapshots → Download saved workspace** downloads the most recent manually saved cloud home as a `.tar.gz` archive. It includes only what the cloud save contains; it is not a full machine image and does not include unsaved work, running applications or the exclusions listed in the server save script. Keep the download private: it may contain personal files and browser data. Browser WASM snapshots are separate and continue to use Export `.bin`. There is no one-click cloud archive import yet.
+
+The taskbar's **All open windows** button opens IceWM's real window list, including windows that may be hard to reach when the taskbar is crowded. It is a navigation fallback, not Windows-style task grouping or automatic tray overflow.
+
+The cloud startup path avoids repeatedly launching Python while waiting for VNC, avoids an extra wallpaper repaint and leaves the optional OpenGL diagnostic probe off by default so it does not compete with the desktop during startup. The software graphics stack remains available to applications; run `glxinfo -B` when you need GPU details. Operators can opt in to probing with `GPU_PROBE_ON_START=1`. These changes reduce unnecessary startup work but do not change Render's CPU/RAM quota, and they have not been benchmarked against the live VM.
+
+Authentication now fails closed if owner verification is unavailable. Previously verified tokens may be cached for up to 60 seconds on the VM server; after that, an authentication-service outage blocks new requests rather than accepting unverified tokens. Protect the save key and password; the cloud vault function must also be updated for owner authentication on its archive endpoints to take effect.
