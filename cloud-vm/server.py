@@ -319,6 +319,17 @@ async def _probe_gpu_later() -> None:
         GPU_INFO.update({"ok": False, "probing": False})
 
 
+def _log_tail(path: pathlib.Path, limit: int = 4000) -> str | None:
+    """Tail a session log for /api/health diagnostics (gray/black screen debugging)."""
+    try:
+        if not path.is_file():
+            return None
+        data = path.read_bytes()[-limit:]
+        return data.decode("utf-8", errors="replace")
+    except Exception:
+        return None
+
+
 def read_host_specs() -> dict:
     cores = os.cpu_count() or 2
     cpu_model = "x86_64 Native Server CPU"
@@ -366,6 +377,8 @@ def read_host_specs() -> dict:
     return {
         "ok": True,
         "vncReady": is_vnc_ready(),
+        "xvncLogTail": _log_tail(pathlib.Path(HOME_DIR) / ".vnc" / "xvnc.log"),
+        "sessionLogTail": _log_tail(pathlib.Path(HOME_DIR) / ".vnc" / "session.log"),
         "cpuCores": cores,
         "cpus": cores,
         "cpuModel": cpu_model,
