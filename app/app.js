@@ -294,8 +294,9 @@ const fusionEngine = new FusionOsEngine({
 
 const isNodeRuntime = typeof process !== "undefined" && Boolean(process?.versions?.node);
 const savedPrefs = readStoredJson(PREFS_KEY, readStoredJson("antix-webvm:prefs:v3", {}));
-const initialEntry = getEntry(savedPrefs.editionId)
-    || (isNodeRuntime ? getDefaultEntry() : (getEntry("fusion-os-hybrid") || getDefaultEntry()));
+const initialEntry = isNodeRuntime
+    ? (getEntry(savedPrefs.editionId) || getDefaultEntry())
+    : getEntry("antix-26.1-x64-full");
 const currentHost = globalThis.location?.hostname || "";
 const isOnCodespaceOrigin = /\.app\.github\.dev$/i.test(currentHost);
 const isOnRenderOrigin = /\.onrender\.com$/i.test(currentHost);
@@ -356,7 +357,7 @@ const state = {
     customCmdline: savedPrefs.customCmdline || "",
     persistIsoCache: savedPrefs.persistIsoCache ?? true,
 
-    autoSaveVm: savedPrefs.autoSaveVm ?? true,
+    autoSaveVm: false, // Saves only when explicitly requested.
     autoResumeVisit: savedPrefs.autoResumeVisit ?? false,
 
     cpuMode: savedPrefs.cpuMode || "performance",
@@ -421,7 +422,7 @@ function showOwnerLockScreen({ initialized = state.ownerInitialized, message = "
     }
     if (dom.ownerLockSub) {
         dom.ownerLockSub.textContent = initialized
-            ? "Enter your private owner password to unlock FusionOS, your 16 GB Cloud Linux engines, and your Supabase Save Vault."
+            ? "Enter your owner password to unlock your workstation and cloud save vault."
             : "Choose a private owner password (6+ characters). Once set, nobody else can unlock your website, Cloud VMs, or saved files.";
     }
     if (dom.btnOwnerSubmit) {
@@ -777,11 +778,12 @@ function savePrefs() {
 /* ---------- Populate Controls & OS Compatibility Matrix ---------- */
 
 function initControls() {
-    dom.editionSelect.innerHTML = CATALOG.map((entry) =>
+    const visibleCatalog = CATALOG.filter((entry) => entry.id === "antix-26.1-x64-full");
+    dom.editionSelect.innerHTML = visibleCatalog.map((entry) =>
         `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.name)}</option>`
     ).join("");
 
-    dom.editionTabs.innerHTML = CATALOG.map((entry) => {
+    dom.editionTabs.innerHTML = visibleCatalog.map((entry) => {
         const sizeLabel = entry.kind === "fusion-os" ? "Instant Boot" : fmtBytes(entry.sizeBytes);
         return `
         <button type="button" class="edition-tab" role="tab" data-edition="${escapeHtml(entry.id)}" data-fusion="${entry.kind === "fusion-os"}" data-custom="${entry.kind === "custom-os"}" aria-selected="${entry.id === state.editionId}">
@@ -881,7 +883,7 @@ function applyHardwarePreset(presetId) {
 
     const snapNote = targetRam > SNAPSHOT_MAX_RAM_MB
         ? "Note: >3 GB mem64 Overdrive disables live snapshots (Sparse SSD & 9P still persist)."
-        : "Full live VM auto-save & 1-click resume enabled.";
+        : "Manual live snapshots and 1-click resume available.";
     showAlert(`Applied "${p.label}". ${snapNote}`, { tone: "info", autoHideMs: 4200 });
 }
 
@@ -925,12 +927,12 @@ function syncUiFromState() {
         if (state.codespaceUrl) {
             const csEp = normalizeNoVncEndpoint(state.codespaceUrl);
             dom.codespaceSubstatus.textContent = csEp.ok
-                ? `Linked (${csEp.hostLabel}) · Auto-falls back to Render if off`
-                : "16 GB RAM (30h) · Auto-falls back to Render if off";
+                ? `Debian desktop · Linked (${csEp.hostLabel}) · Render fallback`
+                : "Debian desktop · Render fallback if unavailable";
         } else if (state.ghCodespaceToken) {
-            dom.codespaceSubstatus.textContent = "API Auto-Wake ON · Turns on Codespace automatically";
+            dom.codespaceSubstatus.textContent = "Debian desktop · Codespace auto-wake enabled";
         } else {
-            dom.codespaceSubstatus.textContent = "16 GB RAM (30h) · Auto-falls back to Render if off";
+            dom.codespaceSubstatus.textContent = "Debian desktop · Render fallback if unavailable";
         }
     }
     if (dom.novncUrlInput && document.activeElement !== dom.novncUrlInput) {
@@ -998,18 +1000,14 @@ function syncUiFromState() {
         dom.specLogin.textContent = "apex# shell";
     } else if (useNovnc) {
         const isCs = state.cloudProvider === "codespace";
-        dom.launchEyebrow.textContent = `${quota.name} · ${quota.hoursBadge} · Shared Supabase Save Vault`;
-        dom.launchTitle.textContent = isCs
-            ? "antiX / IceWM 16 GB Codespace VM"
-            : "antiX / IceWM Render Cloud VM";
-        dom.launchArch.textContent = isCs ? "4× x86_64" : "8× EPYC";
-        dom.launchSummary.textContent = isCs
-            ? "16 GB RAM / 4 vCPU GitHub Codespace (120 free core-hrs/mo = 30h @ 16G or 60h @ 8G). You never have to manually turn Codespace on — if it's asleep, Boot either auto-wakes it via API or seamlessly boots on Render Cloud with your same saved files!"
-            : "Render Free Docker Cloud (750 free hrs/mo — 31+ full days every month, renewing forever). Self-wakes automatically when you press Boot without GitHub Codespaces ever needing to be turned on!";
-        dom.specCpu.textContent = isCs ? "4× Native x86_64" : "8× AMD EPYC";
-        dom.specRam.textContent = isCs ? "16,384 MB Native" : "750 hrs/mo Free";
-        dom.specSsd.textContent = isCs ? "32 GB SSD · noVNC" : "69 GB NVMe · noVNC";
-        dom.specLogin.textContent = "demo / demo";
+        dom.launchEyebrow.textContent = `${quota.name} · Remote desktop`;
+        dom.launchTitle.textContent = "Cloud Linux Desktop";
+        dom.launchArch.textContent = "x86_64";
+        dom.launchSummary.textContent = "This cloud session runs Debian with IceWM, not antiX. Choose Browser WASM to boot the actual antiX 26.1 Full image. Cloud Save preserves your workspace files, not a full machine snapshot.";
+        dom.specCpu.textContent = "Native x86_64";
+        dom.specRam.textContent = "Host dependent";
+        dom.specSsd.textContent = "Workspace vault";
+        dom.specLogin.textContent = "Private session";
     } else {
         dom.launchEyebrow.textContent = "Systemd-free Debian Live Environment";
         dom.launchTitle.textContent = entry.name;
@@ -1024,7 +1022,7 @@ function syncUiFromState() {
     }
 
     if (dom.bootProfileBar) {
-        dom.bootProfileBar.hidden = isFusionOs;
+        dom.bootProfileBar.hidden = isFusionOs || useNovnc;
     }
     dom.bootProfileHeading.textContent = isCustomOs ? "Hardware Power Mode" : "Boot profile & Hardware Power";
     dom.bootProfilePills.hidden = isCustomOs || isFusionOs;
@@ -1180,16 +1178,16 @@ function syncSavedVmButtons() {
             dom.savedVmText.textContent =
                 `Cloud Save ready (${fmtBytes(state.novncCloudMeta.sizeBytes)} · ${stamp}) — Boot auto-restores in <3s`;
             dom.btnBoot.textContent = "Boot & Restore";
-            dom.btnBoot.title = "Connect to 16 GB noVNC Linux and restore your saved /home/demo workspace";
-            dom.btnHeroBoot.textContent = "Boot & Restore 16 GB Linux (<3s)";
+            dom.btnBoot.title = "Connect to cloud Linux and restore your saved workspace";
+            dom.btnHeroBoot.textContent = "Open Cloud Desktop & Restore";
             dom.btnHeroColdBoot.hidden = false;
             dom.btnHeroColdBoot.textContent = "Clean Boot (Skip Restore)";
             dom.metricSave.textContent = `Cloud ${stamp}`;
         } else {
             dom.savedVmBanner.hidden = true;
             dom.btnBoot.textContent = "Boot noVNC";
-            dom.btnBoot.title = "Connect to 16 GB Native Linux over noVNC in <3s";
-            dom.btnHeroBoot.textContent = "Boot 16 GB Linux (<3s)";
+            dom.btnBoot.title = "Connect to the Debian cloud desktop";
+            dom.btnHeroBoot.textContent = "Open Cloud Desktop";
             dom.btnHeroColdBoot.hidden = true;
             dom.btnHeroColdBoot.textContent = "Clean Boot";
             if (!state.lastSavedAt) {
@@ -2729,6 +2727,24 @@ function bindEvents() {
         }
     });
 
+    const cursorMode = document.getElementById("cursor-mode");
+    const setCursorMode = (mode) => {
+        const value = mode === "system" ? "system" : "guest";
+        dom.viewport.dataset.pointer = value;
+        if (cursorMode) cursorMode.value = value;
+        try { localStorage.setItem("antix-webvm:cursor-mode", value); } catch { /* optional */ }
+    };
+    let storedCursor = "guest";
+    try { storedCursor = localStorage.getItem("antix-webvm:cursor-mode") || "guest"; } catch { /* optional */ }
+    setCursorMode(storedCursor);
+    cursorMode?.addEventListener("change", () => setCursorMode(cursorMode.value));
+    document.getElementById("console-screenshot")?.addEventListener("click", () => captureGuestScreenshot());
+    document.getElementById("console-fullscreen")?.addEventListener("click", () => toggleFullscreen());
+    document.addEventListener("fullscreenchange", () => {
+        const button = document.getElementById("console-fullscreen");
+        if (button) button.textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
+    });
+
     dom.btnScreenshot.addEventListener("click", () => captureGuestScreenshot());
     dom.btnFullscreen.addEventListener("click", () => toggleFullscreen());
     dom.btnOsGuide.addEventListener("click", () => openOsGuide());
@@ -2743,7 +2759,7 @@ function bindEvents() {
     dom.drawerBackdrop.addEventListener("click", () => setDrawerOpen(false));
 
     document.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape" || input.captured) return;
+        if (e.key !== "Escape" || input.captured || document.fullscreenElement) return;
         if (!dom.settingsDrawer.hidden) {
             setDrawerOpen(false);
             return;

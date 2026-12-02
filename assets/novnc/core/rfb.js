@@ -3408,15 +3408,24 @@ RFB.cursors = {
         hotx: 0, hoty: 0,
     },
 
+    // High-contrast fallback while a server has not provided a visible cursor.
+    // The regular guest cursor still replaces this whenever it is available.
     dot: {
-        /* eslint-disable indent */
-        rgbaPixels: new Uint8Array([
-            255, 255, 255, 255,   0,   0,   0, 255, 255, 255, 255, 255,
-              0,   0,   0, 255,   0,   0,   0,   0,   0,   0,  0,  255,
-            255, 255, 255, 255,   0,   0,   0, 255, 255, 255, 255, 255,
-        ]),
-        /* eslint-enable indent */
-        w: 3, h: 3,
-        hotx: 1, hoty: 1,
+        rgbaPixels: (() => {
+            const pixels = new Uint8Array(9 * 9 * 4);
+            for (let y = 0; y < 9; y++) {
+                for (let x = 0; x < 9; x++) {
+                    const distance = Math.hypot(x - 4, y - 4);
+                    if (distance > 4) continue;
+                    const i = (y * 9 + x) * 4;
+                    const color = distance >= 2.5 ? 0 : 255;
+                    pixels[i] = pixels[i + 1] = pixels[i + 2] = color;
+                    pixels[i + 3] = 255;
+                }
+            }
+            return pixels;
+        })(),
+        w: 9, h: 9,
+        hotx: 4, hoty: 4,
     }
 };

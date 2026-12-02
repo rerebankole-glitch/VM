@@ -4,20 +4,20 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="Private Owner-Locked Cloud Workstation featuring FusionOS (Windows + macOS + Linux Hybrid OS), Render 750h/mo &amp; GitHub Codespaces 16 GB noVNC Linux, and v86_64 WebAssembly.">
-    <title>FusionVM · Private Cloud Workstation (FusionOS · Linux · WASM)</title>
+    <meta name="description" content="A private Linux workstation with a cloud desktop and antiX 26.1 browser VM.">
+    <title>FusionVM · Private Linux Workstation</title>
     <link rel="preconnect" href="https://bmgmuykcjhppxauzxefs.supabase.co" crossorigin>
     <link rel="preload" href="assets/v86/v86.wasm" as="fetch" crossorigin>
     <link rel="preload" href="assets/v86/seabios.bin" as="fetch" crossorigin>
     <link rel="preload" href="assets/v86/vgabios.bin" as="fetch" crossorigin>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2338bdf8'/%3E%3Cstop offset='50%25' stop-color='%23a855f7'/%3E%3Cstop offset='100%25' stop-color='%2310b981'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%23090d16' stroke='url(%23g)' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='url(%23g)'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="app/styles.css?v=console-height-1">
+    <link rel="stylesheet" href="app/styles.css?v=workstation-2">
 </head>
 <body>
     <!-- Full-Viewport Private Owner Password Gate (Supabase PBKDF2 + HMAC) -->
     <div class="owner-lock-screen" id="owner-lock-screen" hidden>
         <div class="owner-lock-card">
-            <div class="owner-shield-badge" id="owner-lock-badge">🔒 Private Owner Workstation</div>
+            <div class="owner-shield-badge" id="owner-lock-badge">Private Owner Workstation</div>
             <h1 class="owner-lock-title" id="owner-lock-title">Unlock Your Workstation</h1>
             <p class="owner-lock-sub" id="owner-lock-sub">Protected by Supabase PBKDF2-SHA256 &amp; server-verified HMAC tokens — only you can access this website or wake your Cloud VMs.</p>
 
@@ -43,10 +43,10 @@
         <nav class="side-nav" aria-label="Dashboard sections">
             <button type="button" class="nav-item is-active" data-nav="overview" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg></span><span class="nav-label">Overview</span></button>
             <button type="button" class="nav-item" data-nav="console"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="12" rx="1.5"/><path d="M9 20h6M12 16.5V20"/></svg></span><span class="nav-label">Console</span></button>
-            <button type="button" class="nav-item" data-nav="os"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg></span><span class="nav-label">Operating Systems</span></button>
+            <button type="button" class="nav-item" data-nav="os" hidden><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg></span><span class="nav-label">Operating Systems</span></button>
             <button type="button" class="nav-item" data-nav="performance"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5 5.5 13.5H11L10 21.5l8.5-12H12.5z"/></svg></span><span class="nav-label">Performance</span></button>
             <button type="button" class="nav-item" data-nav="storage"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg></span><span class="nav-label">Storage</span></button>
-            <button type="button" class="nav-item" data-nav="bootmedia"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m10.5 9 5 3-5 3z"/></svg></span><span class="nav-label">Boot &amp; Media</span></button>
+            <button type="button" class="nav-item" data-nav="bootmedia" hidden><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m10.5 9 5 3-5 3z"/></svg></span><span class="nav-label">Boot &amp; Media</span></button>
             <button type="button" class="nav-item" data-nav="networking"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.2 2.4 3.3 5.3 3.3 8.5s-1.1 6.1-3.3 8.5c-2.2-2.4-3.3-5.3-3.3-8.5S9.8 5.9 12 3.5z"/></svg></span><span class="nav-label">Networking</span></button>
             <button type="button" class="nav-item" data-nav="snapshots"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h3.2l1.6-2h6.4l1.6 2H20a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.2"/></svg></span><span class="nav-label">Snapshots</span></button>
             <button type="button" class="nav-item" data-nav="security"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 5.5 6v5.8c0 4.3 2.8 7.3 6.5 8.7 3.7-1.4 6.5-4.4 6.5-8.7V6z"/></svg></span><span class="nav-label">Security</span></button>
@@ -64,7 +64,7 @@
                 </div>
 
                 <label class="sr-only" for="edition-select">Operating System</label>
-                <select id="edition-select" class="topbar-select" title="Choose FusionOS, Cloud Linux, antiX, or ApexOS 64"></select>
+                <select id="edition-select" class="topbar-select" title="Selected operating system"></select>
 
                 <span class="vm-badge" id="vm-state-badge" data-state="stopped">
                     <span class="vm-dot" aria-hidden="true"></span>
@@ -91,12 +91,12 @@
                         <button type="button" class="btn btn-xs" id="btn-scale-toggle" title="Toggle Smooth vs Pixel scaling">Smooth</button>
                         <button type="button" class="btn btn-xs" id="btn-audio-toggle" title="Toggle guest audio">Audio</button>
                         <button type="button" class="btn btn-xs" id="btn-screenshot" disabled title="Save PNG screenshot">Screenshot</button>
-                        <button type="button" class="btn btn-xs" id="btn-os-guide" title="OS Compatibility Matrix">OS Guide</button>
+                        <button type="button" class="btn btn-xs" hidden id="btn-os-guide" title="OS Compatibility Matrix">OS Guide</button>
                     </div>
                 </details>
 
                 <button type="button" class="btn btn-ghost" id="btn-fullscreen" title="Fullscreen display (Ctrl+Alt+F)">Fullscreen</button>
-                <button type="button" class="btn btn-ghost" id="btn-lock-site" title="Lock private website immediately">🔒 Lock</button>
+                <button type="button" class="btn btn-ghost" id="btn-lock-site" title="Lock private website immediately">Lock</button>
 
                 <button type="button" class="btn btn-icon" id="btn-settings" aria-expanded="false" aria-controls="settings-drawer" title="Workstation settings, password &amp; hardware">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -169,7 +169,7 @@
                     <div class="bento-col bento-cloud-col">
                         <div class="novnc-panel" id="novnc-cloud-panel">
                             <div class="novnc-panel-head">
-                                <span class="novnc-panel-title">⚡ Cloud Execution Engine</span>
+                                <span class="novnc-panel-title">Execution environment</span>
                                 <span class="turbo-badge" id="novnc-status-pill">Render · 750 hrs/mo</span>
                             </div>
 
@@ -179,7 +179,7 @@
                                         <span class="cloud-card-name">Render Cloud</span>
                                         <span class="cloud-hours-pill" data-tone="emerald">750 hrs / mo Free</span>
                                     </div>
-                                    <div class="cloud-card-meta">Self-wakes automatically on Boot · GitHub Codespace NOT required · GPU: Mesa llvmpipe (emulated on CPU)</div>
+                                    <div class="cloud-card-meta">Debian / IceWM remote desktop · software GPU via Mesa llvmpipe</div>
                                 </button>
 
                                 <button type="button" class="cloud-provider-card" id="btn-provider-codespace" data-provider="codespace" role="radio" aria-checked="false">
@@ -187,15 +187,15 @@
                                         <span class="cloud-card-name">GitHub Codespace (16 GB)</span>
                                         <span class="cloud-hours-pill" data-tone="sky">120 core-hrs / mo</span>
                                     </div>
-                                    <div class="cloud-card-meta" id="codespace-substatus">30h @ 16 GB (or 60h @ 8 GB) · Auto-falls back to Render when off</div>
+                                    <div class="cloud-card-meta" id="codespace-substatus">Debian / IceWM remote desktop · may fall back to Render if unavailable</div>
                                 </button>
 
                                 <button type="button" class="cloud-provider-card" id="btn-provider-wasm" data-provider="wasm" role="radio" aria-checked="false">
                                     <div class="cloud-card-top">
-                                        <span class="cloud-card-name">Browser WASM (Offline)</span>
-                                        <span class="cloud-hours-pill" data-tone="neutral">&infin; Unlimited hrs</span>
+                                        <span class="cloud-card-name">Browser WASM · antiX</span>
+                                        <span class="cloud-hours-pill" data-tone="neutral">No cloud hours</span>
                                     </div>
-                                    <div class="cloud-card-meta">Runs v86_64 &amp; ApexOS 64 locally in browser RAM · 0 cloud hours</div>
+                                    <div class="cloud-card-meta">Boots the actual antiX 26.1 Full 64-bit image in your browser</div>
                                 </button>
                             </div>
 
@@ -227,19 +227,19 @@
                                 <button type="button" class="btn btn-lg" id="btn-hero-x11-boot" title="Boot directly into the full 60 FPS X11 Linux Desktop (Firefox ESR + IceWM)">Boot Full X11 Linux</button>
                                 <button type="button" class="btn btn-lg" id="btn-hero-cold-boot" hidden title="Boot without restoring saved state">Clean Boot</button>
                                 <button type="button" class="btn btn-lg" id="btn-hero-resume" hidden>Resume Snapshot</button>
-                                <label class="btn btn-lg file-btn" for="quick-iso-input">
+                                <label class="btn btn-lg file-btn" for="quick-iso-input" hidden>
                                     Mount .iso
                                     <input id="quick-iso-input" type="file" accept=".iso,.img,.raw,.bin,application/octet-stream" hidden>
                                 </label>
                             </div>
                         </div>
 
-                        <p class="drop-hint">Private workstation · Saves permanently to Supabase only when you click <strong>Save VM</strong>.</p>
+                        <p class="drop-hint">Cloud workspace files are saved to your vault only when you click <strong>Save VM</strong>. Browser VM snapshots are stored locally.</p>
                     </div>
                 </div>
             </section>
 <div class="overview-status">
-                    <div class="ov-card"><div class="k">Workstation</div><div class="v">FusionOS · Owner Locked</div></div>
+                    <div class="ov-card"><div class="k">Workstation</div><div class="v">Private Linux desktop</div></div>
                     <div class="ov-card"><div class="k">Cloud backend</div><div class="v">Render 750 h/mo · Codespaces 16 GB</div></div>
                     <div class="ov-card"><div class="k">Emulation</div><div class="v">v86_64 Turbo JIT · 16 GB · 256 MB GPU</div></div>
                     <div class="ov-card"><div class="k">Save vault</div><div class="v">Supabase · manual Save VM</div></div>
@@ -259,6 +259,16 @@
                     <span class="boot-detail" id="loading-detail"></span>
                 </div>
                 <div class="progress-track"><div class="progress-fill" id="loading-bar"></div></div>
+            </div>
+
+            <div class="console-controls" aria-label="Console controls">
+                <label for="cursor-mode">Pointer</label>
+                <select id="cursor-mode" aria-label="Pointer style" title="Choose the guest pointer or your system pointer">
+                    <option value="guest">Guest</option>
+                    <option value="system">System</option>
+                </select>
+                <button type="button" id="console-screenshot" title="Save a screenshot">Screenshot</button>
+                <button type="button" id="console-fullscreen" title="Enter or exit fullscreen">Fullscreen</button>
             </div>
 
             <!-- Drag-and-Drop Overlay -->
@@ -606,15 +616,15 @@
                     </div>
 
                     <div class="field" style="margin-bottom: 8px;">
-                        <label for="novnc-save-key-input">Cloud Save Key (Shared between Render, Codespaces &amp; FusionOS)</label>
+                        <label for="novnc-save-key-input">Cloud Save Key (shared between Render and Codespaces)</label>
                         <div class="inline-field">
                             <input id="novnc-save-key-input" type="text" spellcheck="false" autocomplete="off" placeholder="axvm_...">
                             <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-save-key">Copy</button>
                         </div>
                     </div>
 
-                    <label class="toggle-row">
-                        <input type="checkbox" id="chk-autosave-vm" checked>
+                    <label class="toggle-row" hidden>
+                        <input type="checkbox" id="chk-autosave-vm">
                         <span>Auto-save offline WASM VM on Pause/Power Off (Cloud &amp; FusionOS save manually via <strong>Save VM</strong>)</span>
                     </label>
                     <label class="toggle-row">
@@ -699,6 +709,6 @@
     </div>
 
     <script src="assets/v86/libv86.js"></script>
-    <script type="module" src="app/app.js"></script>
+    <script type="module" src="app/app.js?v=workstation-2"></script>
 </body>
 </html>

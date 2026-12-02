@@ -4,6 +4,8 @@ set -euo pipefail
 export VM_HOME="${VM_HOME:-${HOME:-/home/demo}}"
 export HOME="$VM_HOME"
 export DISPLAY=:1
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export FUSION_WALLPAPER="$SCRIPT_DIR/fusion-wallpaper.png"
 # Non-standard RFB port: Render's injected /portdetectorv2 probes common
 # VNC ports with bare TCP connects, and Xtigervnc blacklists 127.0.0.1
 # after a few of them ("Too many security failures") — every boot then
@@ -27,10 +29,13 @@ WorkspaceNames=" 1 · Main ", " 2 · Dev "
 ShowTaskBar=1
 TaskBarAtTop=0
 TaskBarDoubleHeight=0
+TaskBarShowMailboxStatus=0
+TaskBarShowWindowListMenu=0
+TaskBarShowShowDesktopButton=1
 TaskBarShowClock=1
-TaskBarShowCPUStatus=1
-TaskBarShowMEMStatus=1
-TaskBarShowNetStatus=1
+TaskBarShowCPUStatus=0
+TaskBarShowMEMStatus=0
+TaskBarShowNetStatus=0
 OpaqueMove=1
 OpaqueResize=1
 TitleBarHeight=26
@@ -58,6 +63,38 @@ FontNameXft="DejaVu Sans:size=10"
 TitleFontNameXft="DejaVu Sans:size=10:bold"
 MenuFontNameXft="DejaVu Sans:size=10"
 StatusFontNameXft="DejaVu Sans Mono:size=9"
+EOF
+
+# A flat theme avoids the stock grey bitmap taskbar and keeps controls legible.
+mkdir -p "$HOME/.icewm/themes/Workstation"
+cat > "$HOME/.icewm/theme" <<'EOF'
+Theme="Workstation/default.theme"
+EOF
+cat > "$HOME/.icewm/themes/Workstation/default.theme" <<'EOF'
+ThemeDescription="Workstation dark"
+Look=flat
+TitleBarHeight=27
+BorderSizeX=2
+BorderSizeY=2
+ColorNormalBorder="#263449"
+ColorActiveBorder="#38bdf8"
+ColorNormalTitleBar="#101c2c"
+ColorActiveTitleBar="#163149"
+ColorNormalTitleBarText="#b9c8d8"
+ColorActiveTitleBarText="#ffffff"
+ColorNormalButton="#182b40"
+ColorNormalMenu="#101c2c"
+ColorActiveMenuItem="#24445d"
+ColorNormalMenuItemText="#e5edf6"
+ColorActiveMenuItemText="#ffffff"
+ColorDisabledMenuItemText="#718397"
+ColorDefaultTaskBar="#0a1625"
+ColorNormalTaskBarApp="#162a3c"
+ColorNormalTaskBarAppText="#c7d6e3"
+ColorActiveTaskBarApp="#22506b"
+ColorActiveTaskBarAppText="#ffffff"
+ColorMinimizedTaskBarApp="#101e2e"
+ColorMinimizedTaskBarAppText="#a7b9c8"
 EOF
 
 if [ ! -f "$HOME/.icewm/toolbar" ]; then
@@ -105,31 +142,12 @@ chmod +x "$HOME/bin/fusion-about"
 # Regenerate/apply wallpaper helper (menu: Settings → Reload Wallpaper).
 cat > "$HOME/bin/fusion-wallpaper" <<'WPEOF'
 #!/usr/bin/env bash
-if command -v xwallpaper >/dev/null 2>&1 && [ -f "$HOME/fusionos-wallpaper.png" ]; then
-    xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null && exit 0
+if command -v xwallpaper >/dev/null 2>&1 && [ -f "${FUSION_WALLPAPER:-$HOME/fusionos-wallpaper.png}" ]; then
+    xwallpaper --zoom "${FUSION_WALLPAPER:-$HOME/fusionos-wallpaper.png}" 2>/dev/null && exit 0
 fi
 xsetroot -solid "#0b1120" 2>/dev/null || true
 WPEOF
 chmod +x "$HOME/bin/fusion-wallpaper"
-
-# Branded wallpaper: dark gradient + FusionOS diamond logo (generated once
-# per boot; ImageMagick ships in the image, falls back to solid color).
-if command -v convert >/dev/null 2>&1 && [ ! -f "$HOME/fusionos-wallpaper.png" ]; then
-    convert -size 1366x768 gradient:'#0b1120-#1e293b' \
-        -fill '#38bdf8' -stroke none -draw "polygon 683,268 739,324 683,380 627,324" \
-        -fill '#0f172a' -draw "polygon 683,292 715,324 683,356 651,324" \
-        -fill none -stroke '#38bdf8' -strokewidth 2 -draw "line 480,414 886,414" \
-        -stroke none -font DejaVu-Sans-Bold -pointsize 52 -fill '#f8fafc' \
-        -gravity center -annotate +0+96 "FusionOS" \
-        -font DejaVu-Sans -pointsize 17 -fill '#94a3b8' \
-        -annotate +0+152 "Windows + macOS + Linux  ·  real Debian x86_64" \
-        "$HOME/fusionos-wallpaper.png" >/dev/null 2>&1 || true
-    # Font/tooling hiccup fallback: plain gradient so the file ALWAYS exists.
-    if [ ! -f "$HOME/fusionos-wallpaper.png" ]; then
-        convert -size 1366x768 gradient:'#0b1120-#1e293b' \
-            "$HOME/fusionos-wallpaper.png" >/dev/null 2>&1 || true
-    fi
-fi
 
 # Root menu — the Windows/Start-style menu system for the session.
 cat > "$HOME/.icewm/menu" <<MFEOF
@@ -167,8 +185,8 @@ unset DBUS_SESSION_BUS_ADDRESS
 # GRAY X root visible), so ALWAYS re-apply after the WM is up — wallpaper
 # when present, solid dark navy as the guaranteed fallback.
 fusion_apply_bg() {
-    if command -v xwallpaper >/dev/null 2>&1 && [ -f "$HOME/fusionos-wallpaper.png" ]; then
-        xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null && return 0
+    if command -v xwallpaper >/dev/null 2>&1 && [ -f "${FUSION_WALLPAPER:-$HOME/fusionos-wallpaper.png}" ]; then
+        xwallpaper --zoom "${FUSION_WALLPAPER:-$HOME/fusionos-wallpaper.png}" 2>/dev/null && return 0
     fi
     xsetroot -solid "#0b1120" 2>/dev/null || true
 }
@@ -238,5 +256,4 @@ DISPLAY=:1 "$HOME/.vnc/xstartup" >"$HOME/.vnc/session.log" 2>&1 &
 # that the desktop stack is up; server.py keeps a watchdog after this.
 rm_detector
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec python3 -u "$SCRIPT_DIR/server.py"

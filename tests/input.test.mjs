@@ -121,3 +121,18 @@ test("paused guests cannot capture input, and disposing removes all listeners", 
     f.viewport.dispatchEvent(new Event("pointerdown"));
     assert.equal(f.input.captured, false);
 });
+
+test("fullscreen toolbar never captures guest keyboard or pointer", () => {
+    const f = fixture();
+    const control = { closest: (selector) => selector === '.console-controls' ? {} : null };
+    f.viewport.contains = (el) => el === f.viewport || el === control;
+    f.input.capture();
+    f.document.dispatchEvent(event('pointerdown', control));
+    f.viewport.dispatchEvent(event('pointerdown', control));
+    assert.equal(f.input.captured, false);
+    assert.equal(f.engine.keyboard, false);
+    f.input.capture();
+    f.document.dispatchEvent(event('focusin', control));
+    assert.equal(f.input.captured, false);
+    f.input.destroy();
+});

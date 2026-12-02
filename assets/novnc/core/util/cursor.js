@@ -13,6 +13,7 @@ export default class Cursor {
         this._target = null;
 
         this._canvas = document.createElement('canvas');
+        this._canvas.className = 'novnc-fallback-cursor';
 
         if (useFallback) {
             this._canvas.style.position = 'fixed';
@@ -45,7 +46,9 @@ export default class Cursor {
         this._target = target;
 
         if (useFallback) {
-            document.body.appendChild(this._canvas);
+            // A cursor attached to body disappears when the target enters fullscreen.
+            // Keep the fallback inside the fullscreen subtree.
+            this._target.parentElement.appendChild(this._canvas);
 
             const options = { capture: true, passive: true };
             this._target.addEventListener('mouseover', this._eventHandlers.mouseover, options);
@@ -70,7 +73,7 @@ export default class Cursor {
             this._target.removeEventListener('mouseup', this._eventHandlers.mouseup, options);
 
             if (document.contains(this._canvas)) {
-                document.body.removeChild(this._canvas);
+                this._canvas.parentNode?.removeChild(this._canvas);
             }
         }
 

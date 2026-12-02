@@ -15,7 +15,7 @@ const css = read("app/styles.css");
 test("index.html preloads v86.wasm and loads libv86.js before app.js", () => {
     assert.match(html, /<link rel="preload" href="assets\/v86\/v86\.wasm" as="fetch" crossorigin>/);
     assert.match(html, /<script src="assets\/v86\/libv86\.js"><\/script>/);
-    assert.match(html, /<script type="module" src="app\/app\.js"><\/script>/);
+    assert.match(html, /<script type="module" src="app\/app\.js(?:\?[^\"]*)?"><\/script>/);
     assert.ok(html.indexOf("assets/v86/libv86.js") < html.indexOf("app/app.js"));
 });
 
@@ -52,4 +52,20 @@ test("v86 event names subscribed by VmEngine exist in v86.d.ts", () => {
     for (const evt of events) {
         assert.ok(dts.includes(`"${evt}"`), `v86.d.ts does not declare event "${evt}"`);
     }
+});
+
+test("fullscreen desktop keeps pointer controls and private cloud wallpaper", () => {
+    const cursor = read("assets/novnc/core/util/cursor.js");
+    const novnc = read("app/novnc.js");
+    const launch = read("cloud-vm/start-container.sh");
+    const docker = read("Dockerfile");
+    assert.match(html, /id="cursor-mode"/);
+    assert.match(html, /id="console-fullscreen"/);
+    assert.match(css, /data-pointer="system"/);
+    assert.match(cursor, /this\._target\.parentElement\.appendChild\(this\._canvas\)/);
+    assert.match(novnc, /showDotCursor = true/);
+    assert.match(launch, /Theme="Workstation\/default\.theme"/);
+    assert.match(launch, /FUSION_WALLPAPER/);
+    assert.match(docker, /cloud-vm\/fusion-wallpaper\.png/);
+    assert.ok(fs.statSync(path.join(ROOT, "cloud-vm/fusion-wallpaper.png")).size > 0);
 });

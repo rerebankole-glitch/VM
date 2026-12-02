@@ -615,6 +615,8 @@ export class NoVncEngine extends EventTarget {
                 rfb.scaleViewport = Boolean(scaleViewport);
                 rfb.resizeSession = Boolean(resizeSession);
                 rfb.clipViewport = false;
+                // Preserve guest cursor shapes; show a visible dot when the server sends none.
+                rfb.showDotCursor = true;
                 rfb.qualityLevel = 8;
                 rfb.compressionLevel = 2;
 

@@ -43,7 +43,7 @@ try {
     assert.match((await page.textContent(".brand-name")).trim(), /FusionVM/);
 
     // Every dashboard destination switches cleanly and marks itself active
-    const views = ["console", "os", "performance", "storage", "bootmedia", "networking", "snapshots", "security", "settings", "overview"];
+    const views = ["console", "performance", "storage", "networking", "snapshots", "security", "settings", "overview"];
     for (const v of views) {
         await page.click(`.nav-item[data-nav="${v}"]`);
         await page.waitForTimeout(60);
@@ -84,6 +84,18 @@ try {
         });
     }
     await page.setViewportSize({ width: 1366, height: 820 });
+    await page.click('.nav-item[data-nav="console"]');
+    await page.selectOption('#cursor-mode', 'system');
+    assert.equal(await page.getAttribute('#viewport', 'data-pointer'), 'system');
+    assert.equal(await page.evaluate(() => localStorage.getItem('antix-webvm:cursor-mode')), 'system');
+    await page.click('#console-fullscreen');
+    assert.equal(await page.evaluate(() => document.fullscreenElement?.id), 'viewport');
+    await page.waitForFunction(() => document.getElementById("console-fullscreen").textContent === "Exit fullscreen");
+    await page.selectOption('#cursor-mode', 'guest');
+    assert.equal(await page.getAttribute('#viewport', 'data-pointer'), 'guest');
+    await page.click('#console-fullscreen');
+    assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+    assert.deepEqual(await page.locator('#edition-select option').allTextContents(), ['antiX 26.1 Full (64-bit)']);
 
     // Settings topbar button opens the Settings view; Escape returns to Overview
     await page.click("#btn-settings");
@@ -92,6 +104,25 @@ try {
     assert.equal(await page.isVisible('.view[data-view="overview"].is-active'), true);
 
     assert.deepEqual(errors, []);
+
+    // Touch/no cursor-URI fallback must be a descendant of the fullscreen
+    // viewport, not body (which is excluded from the browser fullscreen tree).
+    const touch = await browser.newContext({ hasTouch: true, viewport: { width: 800, height: 600 } });
+    const touchPage = await touch.newPage();
+    await touchPage.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    const fallbackResult = await touchPage.evaluate(async () => {
+        const { default: Cursor } = await import('./assets/novnc/core/util/cursor.js');
+        const stage = document.querySelector('#novnc_container');
+        const target = document.createElement('canvas');
+        stage.appendChild(target);
+        const cursor = new Cursor();
+        cursor.attach(target);
+        const inside = document.querySelector('#viewport .novnc-fallback-cursor') != null;
+        cursor.detach();
+        return { inside, removed: document.querySelector('.novnc-fallback-cursor') == null };
+    });
+    assert.deepEqual(fallbackResult, { inside: true, removed: true });
+    await touch.close();
     console.log("Browser smoke passed cleanly.");
 } finally {
     await browser.close();

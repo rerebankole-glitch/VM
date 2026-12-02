@@ -13,6 +13,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     python3-aiohttp \
     dbus-x11 \
     x11-xserver-utils \
+    xwallpaper \
+    imagemagick \
     fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
