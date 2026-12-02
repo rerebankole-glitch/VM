@@ -251,9 +251,14 @@ test("NoVncEngine wakes/auto-restores on start, saves manually on demand, and di
     engine.sendEnter();
     engine.sendCtrlAltDel();
     engine.sendClipboard("echo hello");
+    assert.throws(() => engine.sendClipboard("unicode —"), /does not support Unicode/);
+    activeRfb._clipboardServerCapabilitiesFormats = { 1: true };
+    activeRfb._clipboardServerCapabilitiesActions = { [1 << 27]: true };
+    engine.sendClipboard("unicode —");
+    assert.throws(() => engine.sendClipboard("x".repeat(1000001)), /too long/);
     assert.equal(activeRfb.sentKeys.length, 2);
     assert.equal(activeRfb.ctrlAltDelCount, 1);
-    assert.deepEqual(activeRfb.clipboardPayloads, ["echo hello"]);
+    assert.deepEqual(activeRfb.clipboardPayloads, ["echo hello", "unicode —"]);
 
     const shot = await engine.captureScreenshotBlob();
     assert.equal(shot.type, "image/png");

@@ -107,10 +107,12 @@ try {
         stage.hidden = false;
         stage.innerHTML = '';
         window.pointerEvents = [];
+        window.rfbClipboardEvents = [];
         const channel = { readyState: 'connecting', protocol: '', binaryType: 'arraybuffer',
             onopen: null, onclose: null, onerror: null, onmessage: null,
             send(data) {
                 const bytes = new Uint8Array(data);
+                if (bytes[0] === 6 && bytes.length >= 8) window.rfbClipboardEvents.push(Array.from(bytes.slice(8)));
                 if (bytes[0] === 5 && bytes.length === 6) window.pointerEvents.push({
                     mask: bytes[1], x: (bytes[2] << 8) | bytes[3], y: (bytes[4] << 8) | bytes[5],
                 });
@@ -123,6 +125,8 @@ try {
         window.testRfb = rfb;
     });
     await page.waitForTimeout(300);
+    await page.evaluate(() => window.testRfb.clipboardPasteFrom('echo hello\n'));
+    assert.deepEqual(await page.evaluate(() => window.rfbClipboardEvents), [Array.from(new TextEncoder().encode('echo hello\n'))]);
     const canvas = page.locator('#novnc_container canvas:not(.novnc-fallback-cursor)');
     let bounds = await canvas.boundingBox();
     assert.ok(bounds && bounds.width > 100 && bounds.height > 100);
@@ -265,6 +269,62 @@ try {
     assert.equal(await page.isVisible('.view[data-view="overview"].is-active'), true);
 
     assert.deepEqual(errors, []);
+
+    // Exercise the paste UI in a real browser with a simulated cloud RFB.
+    // It must stage clipboard contents only, never synthesize an Enter key.
+    const pasteContext = await browser.newContext({ viewport: { width: 900, height: 700 } });
+    const pastePage = await pasteContext.newPage();
+    await pastePage.addInitScript(() => localStorage.setItem("antix-webvm:owner-auth-token:v1", "smoke-token"));
+    await pastePage.route("**/functions/v1/novnc-save-vault/**", route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, initialized:true, authenticated:true, exists:false}) }));
+    await pastePage.route('**/app/novnc.js?paste=1', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
+        export * from './novnc.js?original=1';
+        import { NoVncEngine as Base } from './novnc.js?original=1';
+        export class NoVncEngine extends Base {
+            async start() {
+                this.rfb = {clipboardPasteFrom: text => { window.sentGuestClipboard = text; }, disconnect() {}};
+                this.state = 'running';
+                this.dispatchEvent(new CustomEvent('state', { detail: {state:'running'} }));
+                this.dispatchEvent(new CustomEvent('first-output', { detail:{} }));
+                return {wakeInfo: {restore: {restored:false}}};
+            }
+        }
+    `}));
+    await pastePage.goto(baseUrl, {waitUntil: 'networkidle'});
+    await pastePage.click('#btn-boot');
+    await pastePage.waitForFunction(() => !document.querySelector('#btn-paste').disabled);
+    await pastePage.click('[data-nav="overview"]');
+    await pastePage.click('#guest-tools-menu summary');
+    await pastePage.click('#btn-paste');
+    assert.equal(await pastePage.locator('#paste-dialog').evaluate(el => el.open), true);
+    assert.equal(await pastePage.locator('#paste-text').isVisible(), true);
+    await pastePage.evaluate(() => Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {readText: async () => 'echo first\nsudo apt update\n'}}));
+    await pastePage.click('#paste-read');
+    assert.equal(await pastePage.inputValue('#paste-text'), 'echo first\nsudo apt update\n');
+    await pastePage.click('#paste-send');
+    assert.equal(await pastePage.evaluate(() => window.sentGuestClipboard), 'echo first\nsudo apt update\n');
+    assert.match(await pastePage.textContent('#paste-status'), /Sent to the VM clipboard/);
+    await pastePage.click('#paste-close');
+    await pastePage.waitForFunction(() => document.querySelector('#paste-text').value === '');
+    await pastePage.click('#guest-tools-menu summary');
+    await pastePage.click('#btn-paste');
+    await pastePage.evaluate(() => Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {readText: async () => { throw new Error('denied'); }}}));
+    await pastePage.click('#paste-read');
+    assert.match(await pastePage.textContent('#paste-status'), /paste there instead/i);
+    await pastePage.fill('#paste-text', 'manual fallback');
+    await pastePage.click('#paste-send');
+    assert.equal(await pastePage.evaluate(() => window.sentGuestClipboard), 'manual fallback');
+    await pastePage.click('#paste-close');
+    await pastePage.click('#console-controls summary');
+    await pastePage.click('#console-fullscreen');
+    await pastePage.waitForFunction(() => document.fullscreenElement?.id === 'viewport');
+    await pastePage.click('#console-paste');
+    assert.equal(await pastePage.locator('#paste-dialog').evaluate(el => el.open), true);
+    await pastePage.fill('#paste-text', 'hello');
+    await pastePage.click('#paste-send');
+    assert.equal(await pastePage.evaluate(() => window.sentGuestClipboard), 'hello');
+    await pastePage.click('#paste-close');
+    await pastePage.evaluate(() => document.exitFullscreen());
+    await pasteContext.close();
 
     // Touch/no cursor-URI fallback must be a descendant of the fullscreen
     // viewport, not body (which is excluded from the browser fullscreen tree).

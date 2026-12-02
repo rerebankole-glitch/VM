@@ -136,3 +136,16 @@ test("fullscreen toolbar never captures guest keyboard or pointer", () => {
     assert.equal(f.input.captured, false);
     f.input.destroy();
 });
+
+
+test("paste dialog never captures browser VM input", () => {
+    const f = fixture();
+    const control = { closest: (selector) => selector === '.paste-dialog' ? {} : null };
+    f.viewport.contains = el => el === f.viewport || el === control;
+    f.input.capture();
+    f.document.dispatchEvent(event('pointerdown', control));
+    f.viewport.dispatchEvent(event('pointerdown', control));
+    assert.equal(f.input.captured, false);
+    assert.equal(f.engine.keyboard, false);
+    f.input.destroy();
+});

@@ -51,7 +51,8 @@ import {
     inspectIsoBootLayout,
     loadDirectKernelAssets,
 } from "./iso9660.js";
-import { ScreenInput } from "./input.js?mouse=3";
+import { ScreenInput } from "./input.js?paste=1";
+import { sendPasteToGuest } from "./paste.js?v=1";
 import {
     CLOUD_PROVIDER_QUOTAS,
     NoVncEngine,
@@ -61,7 +62,7 @@ import {
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
     wakeOrDiscoverGithubCodespace,
-} from "./novnc.js?render-perf=1";
+} from "./novnc.js?paste=1";
 import { SessionStore, autoSaveIdFor } from "./sessions.js";
 import {
     fetchWithProgress,
@@ -112,6 +113,15 @@ const dom = {
     btnRestart: $("btn-restart"),
     btnStop: $("btn-stop"),
     guestToolsMenu: $("guest-tools-menu"),
+    btnPaste: $("btn-paste"),
+    consolePaste: $("console-paste"),
+    pasteDialog: $("paste-dialog"),
+    pasteText: $("paste-text"),
+    pasteHelp: $("paste-help"),
+    pasteStatus: $("paste-status"),
+    pasteRead: $("paste-read"),
+    pasteSend: $("paste-send"),
+    pasteClose: $("paste-close"),
     btnSendEnter: $("btn-send-enter"),
     btnCad: $("btn-cad"),
     btnLockMouse: $("btn-lock-mouse"),
@@ -2029,6 +2039,10 @@ async function powerOffMachine() {
 }
 
 function syncTransportState() {
+    const canPaste = novncEngine.isRunning || (!fusionEngine.isActive && !novncEngine.isActive && engine.isRunning);
+    dom.btnPaste.disabled = !canPaste;
+    dom.consolePaste.disabled = !canPaste;
+    dom.pasteSend.disabled = !canPaste;
     if (dom.consoleMouseLock) {
         dom.consoleMouseLock.hidden = !engine.isRunning || novncEngine.isActive || fusionEngine.isActive;
     }
@@ -2612,6 +2626,61 @@ function bindEvents() {
     dom.btnHeroX11Boot?.addEventListener("click", () => {
         if (isAnyVmActive()) return;
         bootNoVncMachine({ autoRestore: true });
+    });
+
+    const openPasteDialog = () => {
+        if (!novncEngine.isRunning && !engine.isRunning) return;
+        input.release();
+        // The dialog lives inside the console so it stays visible in fullscreen.
+        // Reveal that view when Tools is opened from another dashboard page.
+        switchView("console");
+        const isCloud = novncEngine.isRunning;
+        dom.pasteHelp.textContent = isCloud
+            ? "Send text to the cloud clipboard, then click the destination and press Ctrl+Shift+V in a terminal or Ctrl+V in most apps."
+            : "Browser VM: click the destination in the guest first. Send types one US-ASCII line into that field without pressing Enter.";
+        dom.pasteSend.textContent = isCloud ? "Send to VM clipboard" : "Type one line into VM";
+        dom.pasteStatus.textContent = "";
+        if (!dom.pasteDialog.open) dom.pasteDialog.showModal();
+        dom.pasteText.focus();
+    };
+    dom.btnPaste.addEventListener("click", openPasteDialog);
+    dom.consolePaste.addEventListener("click", openPasteDialog);
+    dom.pasteClose.addEventListener("click", () => dom.pasteDialog.close());
+    dom.pasteDialog.addEventListener("close", () => {
+        // Never persist potentially sensitive clipboard text in the website.
+        dom.pasteText.value = "";
+        dom.pasteStatus.textContent = "";
+    });
+    dom.pasteRead.addEventListener("click", async () => {
+        try {
+            if (!navigator.clipboard?.readText) throw new Error("Clipboard access is unavailable. Paste into the text box instead.");
+            const text = await navigator.clipboard.readText();
+            if (text.length > 1000000) {
+                dom.pasteStatus.textContent = "Clipboard text is too long (limit: 1,000,000 characters).";
+                return;
+            }
+            dom.pasteText.value = text;
+            dom.pasteStatus.textContent = text ? "Clipboard loaded. Review it before sending." : "Clipboard is empty.";
+        } catch (err) {
+            dom.pasteStatus.textContent = "Clipboard access was unavailable or denied. Click the box and paste there instead.";
+        }
+    });
+    dom.pasteSend.addEventListener("click", async () => {
+        const text = dom.pasteText.value;
+        if (!text) { dom.pasteStatus.textContent = "Enter or paste text first."; return; }
+        dom.pasteSend.disabled = true;
+        try {
+            const result = await sendPasteToGuest(text, {
+                novncEngine, engine, fusionActive: fusionEngine.isActive,
+            });
+            dom.pasteStatus.textContent = result === "clipboard"
+                ? "Sent to the VM clipboard. Close this window, click your destination, then paste inside the VM."
+                : "Typed into the guest's focused field. No Enter key was sent.";
+        } catch (err) {
+            dom.pasteStatus.textContent = err?.message || String(err);
+        } finally {
+            syncTransportState();
+        }
     });
 
     // Close the Tools popover after any shortcut click (clean, no overlap leftovers)

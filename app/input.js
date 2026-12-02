@@ -13,7 +13,7 @@ export class ScreenInput {
         };
         // Console toolbar controls are host UI even though they live inside
         // the fullscreen viewport. Never capture their pointer or keyboard.
-        const isConsoleControl = (target) => Boolean(target?.closest?.(".console-controls"));
+        const isConsoleControl = (target) => Boolean((target?.closest?.(".console-controls") || target?.closest?.(".paste-dialog")));
         on(viewport, "pointerdown", (event) => {
             if (isConsoleControl(event.target)) this.release();
             else this.capture();

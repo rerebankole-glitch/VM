@@ -784,9 +784,18 @@ export class NoVncEngine extends EventTarget {
     }
 
     sendClipboard(text) {
-        if (text && this.rfb?.clipboardPasteFrom) {
-            this.rfb.clipboardPasteFrom(String(text));
+        if (!this.isRunning || !this.rfb?.clipboardPasteFrom) throw new Error("Connect the cloud desktop first.");
+        const value = String(text || "");
+        if (!value) throw new Error("Enter text to send.");
+        if (value.length > 1000000) throw new Error("Text is too long (limit: 1,000,000 characters).");
+        // Legacy RFB clipboard messages are Latin-1 only; noVNC would
+        // otherwise silently replace unsupported characters with question marks.
+        const unicode = this.rfb._clipboardServerCapabilitiesFormats?.[1]
+            && this.rfb._clipboardServerCapabilitiesActions?.[1 << 27];
+        if (!unicode && /[^\x00-\xff]/.test(value)) {
+            throw new Error("This VM connection does not support Unicode clipboard text. Use Latin-1 text or a compatible server.");
         }
+        this.rfb.clipboardPasteFrom(value);
     }
 
     setScaleViewport(scaleViewport) {
