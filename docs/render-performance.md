@@ -1,0 +1,11 @@
+# Render desktop performance
+
+Render's cloud desktop is Debian with IceWM, separate from the browser-emulated antiX guest. These changes target the limited free cloud server; they cannot increase its CPU or RAM, guarantee fast Firefox, or prevent Render cold starts.
+
+* The noVNC framebuffer is capped at 1366×768 for direct Render connections and scaled in the browser, while smaller windows resize normally. Very large displays trade some sharpness for fewer pixels to render and transmit. Codespaces (including its Render bridge) retains normal resizing. Render requests JPEG quality 6 rather than 8; the encoding is still chosen by the VNC server.
+* Xtigervnc defaults to a maximum of 30 updates per second on Render (`VNC_FRAME_RATE` overrides this); Codespaces defaults to 60. This reduces the maximum animation frame rate in exchange for less encoding work during screen changes. It does not guarantee any particular frame rate or latency.
+* GPU identification remains available; the CPU-intensive `glxgears` startup benchmark runs only if `GPU_BENCHMARK=1`. It remains available in the desktop menu on demand.
+* The Render image installs Firefox ESR **unlocked defaults**: a blank startup page, a shared-content process limit of two, and low-memory tab unloading where Firefox/platform support it. Existing user preferences still take precedence. Site isolation and sandbox settings are not disabled. Limits may make several tabs share a process, which can affect tab stability/throughput; isolated sites can still create separate processes. The low-memory setting is best effort and depends on Firefox's pressure detection in the container. Tabs can reload when reopened.
+* RAM telemetry prefers the container memory limit and usage rather than the host's, when available. Saving remains manual and does not change.
+
+These are conservative workload reductions, not measured performance guarantees. The Firefox policy is in the Render Docker image, so it requires a successful image rebuild/redeploy and a Firefox restart. A saved profile's `user.js` or preferences may override defaults. Check `about:policies` and `about:config` inside Firefox; user changes are not locked. The repository tests exercise display settings and the real RFB resize message, but do not benchmark Render or run Firefox ESR in a live Render instance.

@@ -303,6 +303,10 @@ export default class RFB extends EventTargetMixin {
         this._clippingViewport = false;
         this._scaleViewport = false;
         this._resizeSession = false;
+        // Optional upper bounds for requested remote desktop dimensions.
+        // Zero leaves the standard noVNC behaviour unchanged.
+        this.maxRemoteWidth = 0;
+        this.maxRemoteHeight = 0;
 
         this._showDotCursor = false;
 
@@ -825,6 +829,13 @@ export default class RFB extends EventTargetMixin {
         this._resizeTimeout = null;
 
         const size = this._screenSize();
+        if (size.w < 1 || size.h < 1) return;
+        const widthLimit = Number(this.maxRemoteWidth) || Infinity;
+        const heightLimit = Number(this.maxRemoteHeight) || Infinity;
+        const factor = Math.min(1, widthLimit > 0 ? widthLimit / size.w : 1,
+                                heightLimit > 0 ? heightLimit / size.h : 1);
+        size.w = Math.max(1, Math.floor(size.w * factor));
+        size.h = Math.max(1, Math.floor(size.h * factor));
 
         // Do we actually change anything?
         if (size.w === this._fbWidth && size.h === this._fbHeight) {

@@ -815,7 +815,7 @@ export class FusionOsEngine extends EventTarget {
                 "FusionOS Hybrid Terminal Commands:",
                 "  neofetch            Display FusionOS system crest & hardware specs",
                 "  open <app>          Launch app: files | code | monitor | x11 | settings",
-                "  x11                 Switch to full 60 FPS native X11 Linux Desktop (noVNC)",
+                "  x11                 Switch to full native X11 Linux Desktop (noVNC)",
                 "  ls / cat / touch    Inspect or edit FusionOS & Cloud Linux workspace files",
                 "  python3 / bash / *  Executed directly on your real x86_64 Cloud Linux kernel!",
             ].join("\n");
@@ -1072,8 +1072,8 @@ export class FusionOsEngine extends EventTarget {
         bodyEl.innerHTML = `
             <div class="fusion-x11-portal">
                 <div class="fusion-x11-badge">🖥️ Full Native X11 Graphical Server (Firefox ESR · IceWM · PCManFM)</div>
-                <p>Need full graphical Linux apps like <strong>Firefox ESR</strong> or raw X11 windows? Switch seamlessly between FusionOS and your live 60 FPS <code>noVNC</code> X11 display — both share your same Cloud VM and Supabase Vault!</p>
-                <button type="button" class="fusion-primary-cta" data-launch-x11-now>Open Full 60 FPS Linux X11 Desktop →</button>
+                <p>Need full graphical Linux apps like <strong>Firefox ESR</strong> or raw X11 windows? Switch seamlessly between FusionOS and your live <code>noVNC</code> X11 display — both share your same Cloud VM and Supabase Vault!</p>
+                <button type="button" class="fusion-primary-cta" data-launch-x11-now>Open Full Linux X11 Desktop →</button>
             </div>
         `;
         bodyEl.querySelector("[data-launch-x11-now]")?.addEventListener("click", () => {

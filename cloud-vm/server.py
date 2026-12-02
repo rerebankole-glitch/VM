@@ -269,7 +269,7 @@ async def _run_cmd(argv, timeout_s: float):
 
 
 async def probe_gpu() -> None:
-    """Identify the emulated GPU, then run a short glxgears benchmark."""
+    """Identify the software GPU; benchmark only when explicitly requested."""
     try:
         code, out = await _run_cmd(["glxinfo", "-B"], 8)
         if code != 0 or "OpenGL renderer" not in out:
@@ -296,6 +296,11 @@ async def probe_gpu() -> None:
         )
     except Exception as e:
         GPU_INFO.update({"ok": False, "probing": False, "error": f"{type(e).__name__}: {e}"})
+        return
+    # A software-rendered benchmark competes with Firefox and the desktop on
+    # Render Free. Keep the diagnostic available but never run it at startup
+    # unless explicitly opted in by the operator.
+    if os.environ.get("GPU_BENCHMARK") != "1":
         return
     try:
         # llvmpipe JIT-compiles shaders on first draw under boot load — allow

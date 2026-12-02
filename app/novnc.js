@@ -360,7 +360,7 @@ let cachedRfbClassPromise = null;
 
 async function loadRfbClass() {
     if (!cachedRfbClassPromise) {
-        cachedRfbClassPromise = import("../assets/novnc/core/rfb.js?mouse=3").then((m) => m.default || m.RFB || m);
+        cachedRfbClassPromise = import("../assets/novnc/core/rfb.js?render-perf=1").then((m) => m.default || m.RFB || m);
     }
     return cachedRfbClassPromise;
 }
@@ -368,10 +368,13 @@ async function loadRfbClass() {
 function normalizeHostTelemetry(specs) {
     if (!specs || typeof specs !== "object") return null;
     const src = specs.host && typeof specs.host === "object" ? specs.host : specs;
-    const ramTotalMB = Number(src.ramTotalMB) || 16384;
-    const ramUsedMB = src.ramUsedMB !== undefined
-        ? Number(src.ramUsedMB)
-        : (src.ramAvailMB !== undefined ? Math.max(0, ramTotalMB - Number(src.ramAvailMB)) : 0);
+    const limitMB = Number(src.containerRamLimitMB);
+    const ramTotalMB = limitMB > 0 ? limitMB : (Number(src.ramTotalMB) || 16384);
+    const ramUsedMB = limitMB > 0 && src.containerRamUsedMB != null
+        ? Number(src.containerRamUsedMB)
+        : (src.ramUsedMB !== undefined
+            ? Number(src.ramUsedMB)
+            : (src.ramAvailMB !== undefined ? Math.max(0, ramTotalMB - Number(src.ramAvailMB)) : 0));
     const diskTotalGB = Number(src.diskTotalGB) || 50;
     const diskUsedGB = src.diskUsedGB !== undefined
         ? Number(src.diskUsedGB)
@@ -578,7 +581,7 @@ export class NoVncEngine extends EventTarget {
             stage.hidden = false;
         }
 
-        onStatus?.("Opening 60 FPS noVNC desktop stream…");
+        onStatus?.("Opening noVNC desktop stream…");
 
         const rfbOptions = {
             shared: true,
@@ -612,12 +615,19 @@ export class NoVncEngine extends EventTarget {
 
             const attachRfb = (rfb) => {
                 this.rfb = rfb;
+                const isRender = /\.onrender\.com(?::\d+)?$/i.test(normalized.host) && !normalized.isCodespaceBridge;
+                // Cap large fullscreen sessions on Render; smaller windows still
+                // resize normally. The browser scales the bounded framebuffer.
+                rfb.maxRemoteWidth = isRender ? 1366 : 0;
+                rfb.maxRemoteHeight = isRender ? 768 : 0;
                 rfb.scaleViewport = Boolean(scaleViewport);
                 rfb.resizeSession = Boolean(resizeSession);
                 rfb.clipViewport = false;
                 // Preserve guest cursor shapes; show a visible dot when the server sends none.
                 rfb.showDotCursor = true;
-                rfb.qualityLevel = 8;
+                // Reduce image bandwidth on Render without forcing expensive
+                // high-level compression on its small CPU quota.
+                rfb.qualityLevel = isRender ? 6 : 8;
                 rfb.compressionLevel = 2;
 
                 rfb.addEventListener("connect", () => {

@@ -531,7 +531,8 @@ code {
     image-rendering: auto;
 }
 
-#screen_container[data-filter="pixelated"] canvas {
+#screen_container[data-filter="pixelated"] canvas,
+#novnc_container[data-filter="pixelated"] canvas:not(.novnc-fallback-cursor) {
     image-rendering: pixelated;
 }
 

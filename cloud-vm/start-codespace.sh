@@ -5,6 +5,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export VM_HOME="${VM_HOME:-/home/vscode/vm-workspace}"
 export VM_WEB_ROOT="$REPO_ROOT"
 export PORT="${PORT:-7860}"
+export VNC_FRAME_RATE="${VNC_FRAME_RATE:-60}"
 
 mkdir -p "$VM_HOME"
 

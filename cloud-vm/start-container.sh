@@ -12,6 +12,8 @@ export FUSION_WALLPAPER="$DESKTOP_ASSETS/win11-wallpaper.jpg"
 # after a few of them ("Too many security failures") — every boot then
 # died with WebSocket close 1006. server.py bridges to this port too.
 export VNC_PORT="${VNC_PORT:-45901}"
+# Keep the Render stream responsive without constantly encoding at 60 FPS.
+export VNC_FRAME_RATE="${VNC_FRAME_RATE:-30}"
 
 # Kill Render's port detector (it bare-connects every listening port,
 # which is what fills Xtigervnc's security-failure counter). Plain pkill
@@ -125,7 +127,7 @@ echo " Base   : Debian GNU/Linux · kernel $(uname -r)"
 echo " CPU    : $(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo) × $(nproc)"
 echo " RAM    : $(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%.0f MB total, %.0f MB free", t/1024, a/1024}' /proc/meminfo)"
 echo " GPU    : ${GPU_LINE:-Mesa llvmpipe (software, emulated on CPU)}"
-echo " Screen : 1366×768 @ 60 FPS (Xtigervnc)"
+echo " Screen : 1366×768 · up to ${VNC_FRAME_RATE:-30} FPS (Xtigervnc)"
 echo " Shell  : IceWM + Windows 11-inspired theme"
 echo
 read -r -p "Press Enter to close…" _
@@ -206,7 +208,7 @@ Xtigervnc :1 \
     -SecurityTypes None \
     -AlwaysShared \
     -AcceptSetDesktopSize=1 \
-    -FrameRate 60 \
+    -FrameRate "$VNC_FRAME_RATE" \
     -desktop "FusionOS Linux X11" \
     >"$HOME/.vnc/xvnc.log" 2>&1 &
 

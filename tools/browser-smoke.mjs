@@ -177,6 +177,35 @@ try {
         document.querySelector('#screen_container').hidden = false;
     });
 
+    // Verify the actual RFB resize message respects the Render framebuffer cap,
+    // still fits smaller windows, and remains unlimited when no cap is set.
+    const resizeResults = await page.evaluate(async () => {
+        const { default: RFB } = await import('./assets/novnc/core/rfb.js');
+        const stage = document.querySelector('#novnc_container');
+        stage.hidden = false;
+        const sent = [];
+        const channel = { readyState: 'connecting', protocol: '', binaryType: 'arraybuffer',
+            onopen: null, onclose: null, onerror: null, onmessage: null,
+            send(data) { const b = new Uint8Array(data); if (b[0] === 251) sent.push([(b[2] << 8) | b[3], (b[4] << 8) | b[5]]); }, close() {} };
+        const rfb = new RFB(stage, channel);
+        channel.readyState = 'open';
+        rfb._supportsSetDesktopSize = true;
+        rfb._resizeSession = true;
+        rfb.maxRemoteWidth = 1366;
+        rfb.maxRemoteHeight = 768;
+        for (const [w, h, capped] of [[3840, 2160, true], [800, 600, true], [3840, 2160, false]]) {
+            rfb._screenSize = () => ({ w, h });
+            rfb._pendingRemoteResize = false;
+            rfb._lastResize = 0;
+            if (!capped) { rfb.maxRemoteWidth = 0; rfb.maxRemoteHeight = 0; }
+            rfb._requestRemoteResize();
+        }
+        rfb._disconnect();
+        stage.hidden = true;
+        return sent;
+    });
+    assert.deepEqual(resizeResults, [[1365, 768], [800, 600], [3840, 2160]]);
+
     // Run the vendored v86 browser mouse adapter against a scaled canvas.
     // This uses its actual event listeners and bus, not an adapter stub.
     const v86Mouse = await page.evaluate(async () => {

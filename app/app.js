@@ -61,7 +61,7 @@ import {
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
     wakeOrDiscoverGithubCodespace,
-} from "./novnc.js?mouse=3";
+} from "./novnc.js?render-perf=1";
 import { SessionStore, autoSaveIdFor } from "./sessions.js";
 import {
     fetchWithProgress,
@@ -688,6 +688,7 @@ const input = new ScreenInput({
 function fitScreenToViewport() {
     if (!dom.viewport || !dom.screenContainer) return;
     dom.screenContainer.dataset.filter = state.scaleFilter;
+    if (dom.novncContainer) dom.novncContainer.dataset.filter = state.scaleFilter;
     const canvas = dom.screenContainer.querySelector("canvas");
     if (!canvas || canvas.style.display === "none") return;
 
@@ -2730,9 +2731,7 @@ function bindEvents() {
 
     dom.btnScaleToggle?.addEventListener("click", () => {
         state.scaleFilter = state.scaleFilter === "pixelated" ? "auto" : "pixelated";
-        if (novncEngine.isActive) {
-            novncEngine.setScaleViewport(state.scaleFilter !== "pixelated");
-        }
+        fitScreenToViewport();
         savePrefs();
         syncUiFromState();
     });

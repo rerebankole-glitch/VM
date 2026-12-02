@@ -56,6 +56,9 @@ COPY --chown=demo:demo index.html /opt/vm-web/index.html
 COPY --chown=demo:demo app /opt/vm-web/app
 COPY --chown=demo:demo assets /opt/vm-web/assets
 COPY --chown=demo:demo docs /opt/vm-web/docs
+# Unlocked defaults apply even when a saved home directory is restored.
+# Existing Firefox user preferences continue to take precedence.
+COPY cloud-vm/firefox/policies.json /usr/lib/firefox-esr/distribution/policies.json
 COPY --chown=demo:demo cloud-vm/server.py /opt/novnc-gateway/server.py
 COPY --chown=demo:demo cloud-vm/start-container.sh /opt/novnc-gateway/start-container.sh
 COPY --chown=demo:demo cloud-vm/fusion-wallpaper.png /opt/novnc-gateway/fusion-wallpaper.png
@@ -64,22 +67,9 @@ RUN chmod +x /opt/novnc-gateway/start-container.sh
 USER 1000
 WORKDIR /home/demo
 
-# Firefox speed: pre-create the profile + skip first-run setup at image
-# build, so the first click in antiX opens near-instantly instead of
-# spending seconds creating ~/.mozilla and showing first-run pages.
+# Seed Firefox's initial profile at build time. This does not launch a browser
+# on the live service or overwrite user choices on each startup.
 RUN firefox-esr --headless --screenshot /tmp/ff-warm.png about:blank >/dev/null 2>&1 || true; \
-    for p in /home/demo/.mozilla/firefox/*.default*; do \
-        if [ -d "$p" ]; then \
-            printf '%s\n' \
-                'user_pref("browser.shell.checkDefaultBrowser", false);' \
-                'user_pref("browser.startup.homepage_override.mstone", "ignore");' \
-                'user_pref("browser.startup.page", 0);' \
-                'user_pref("browser.sessionstore.resume_from_crash", false);' \
-                'user_pref("toolkit.telemetry.enabled", false);' \
-                'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);' \
-                > "$p/user.js"; \
-        fi; \
-    done; \
     rm -f /tmp/ff-warm.png
 
 EXPOSE 7860
