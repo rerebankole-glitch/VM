@@ -91,11 +91,43 @@ exec xdg-open "$HOME"
 LAUNCH
 cat > "$BASE/launch-terminal" <<'LAUNCH'
 #!/bin/sh
+# Accept a directory as a single argument, never as a shell command.
+if [ "$#" -gt 0 ]; then cd -- "$1" || exit 1; fi
 for app in lxterminal x-terminal-emulator xterm; do
     if command -v "$app" >/dev/null 2>&1; then exec "$app"; fi
 done
 LAUNCH
-chmod +x "$BASE/launch-file-manager" "$BASE/launch-terminal"
+cat > "$BASE/launch-browser" <<'LAUNCH'
+#!/bin/sh
+# Use the browser already installed in this desktop; do not install or change it.
+for app in firefox-esr firefox chromium chromium-browser google-chrome; do
+    if command -v "$app" >/dev/null 2>&1; then exec "$app" "$@"; fi
+done
+if command -v xmessage >/dev/null 2>&1; then xmessage 'No supported browser is installed in this desktop.'; fi
+exit 1
+LAUNCH
+chmod +x "$BASE/launch-file-manager" "$BASE/launch-terminal" "$BASE/launch-browser"
+# PCManFM's user-space custom action opens the selected directory. Existing
+# user actions are never overwritten, and paths are passed as arguments.
+if command -v pcmanfm >/dev/null 2>&1; then
+    mkdir -p "$HOME/.local/share/file-manager/actions"
+    action="$HOME/.local/share/file-manager/actions/win11-open-terminal.desktop"
+    if [ ! -e "$action" ]; then
+        cat > "$action" <<DESKTOP
+[Desktop Entry]
+Type=Action
+Name=Open in Terminal
+Icon=utilities-terminal
+Profiles=directory;
+TargetContext=true
+
+[X-Action-Profile directory]
+MimeTypes=inode/directory;
+Exec="$BASE/launch-terminal" %f
+Name=Open in Terminal
+DESKTOP
+    fi
+fi
 cat > "$BASE/open-start" <<'LAUNCH'
 #!/bin/sh
 # Launch the richer menu only when the GTK Python bindings are available;
@@ -125,6 +157,9 @@ SVG
 cat > "$BASE/icon-settings.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#aebccd" d="m20 3 8 0 1.2 4.6 3.4 1.4 4-2.4 5.7 5.7-2.4 4 1.4 3.4L46 21v7l-4.7 1.3-1.4 3.4 2.4 4-5.7 5.7-4-2.4-3.4 1.4L28 46h-8l-1.2-4.6-3.4-1.4-4 2.4-5.7-5.7 2.4-4-1.4-3.4L2 28v-7l4.7-1.3 1.4-3.4-2.4-4L11.4 6.6l4 2.4 3.4-1.4z"/><circle cx="24" cy="24" r="9" fill="#4a6684"/><circle cx="24" cy="24" r="5" fill="#71aee2"/></svg>
 SVG
+cat > "$BASE/icon-browser.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20" fill="#2c78c9"/><path d="M6 28c2-11 12-16 20-14 7 2 10 7 9 13-3-3-7-5-12-4-7 1-9 8-5 13C11 35 8 32 6 28z" fill="#53cbb9"/><path d="M43 22c1 10-6 21-19 22-8 0-14-5-14-11 0-6 6-10 13-10-3 2-4 5-2 8 4 6 17 4 22-9z" fill="#4aa7e2"/></svg>
+SVG
 cat > "$BASE/search.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#dcecff" stroke-width="2.4" stroke-linecap="round"><circle cx="14" cy="14" r="8"/><path d="m20 20 7 7"/></svg>
 SVG
@@ -142,6 +177,21 @@ Name=Terminal
 Exec=$BASE/launch-terminal
 Icon=$BASE/icon-terminal.svg
 DESKTOP
+# A browser launcher is shown only if an actual browser executable exists.
+BROWSER_DESKTOP=""
+for app in firefox-esr firefox chromium chromium-browser google-chrome; do
+    if command -v "$app" >/dev/null 2>&1; then
+        BROWSER_DESKTOP="$BASE/browser.desktop"
+        cat > "$BROWSER_DESKTOP" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Browser
+Exec="$BASE/launch-browser"
+Icon=$BASE/icon-browser.svg
+DESKTOP
+        break
+    fi
+done
 cat > "$BASE/start.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path fill="#78b9ff" d="M3 3h12v12H3zm14 0h12v12H17zM3 17h12v12H3zm14 0h12v12H17z"/></svg>
 SVG
@@ -223,6 +273,7 @@ button_background_id = 2
 button_lclick_command = "$BASE/open-start"
 launcher_item_app = $BASE/files.desktop
 launcher_item_app = $BASE/terminal.desktop
+${BROWSER_DESKTOP:+launcher_item_app = $BROWSER_DESKTOP}
 launcher_padding = 2 2 5
 launcher_icon_size = 24
 launcher_icon_background_id = 2
@@ -259,6 +310,27 @@ if [ -f "$HOME/.local/share/win11-inspired/wallpaper.jpg" ]; then
 fi
 START
 chmod +x "$BASE/start-panel"
+# Preserve existing user keys and system defaults; add only unused bindings.
+KEYS="$HOME/.icewm/keys"
+if [ ! -e "$BASE/backup/.keys-recorded" ]; then
+    [ ! -f "$KEYS" ] || cp -p "$KEYS" "$BASE/backup/keys"
+    : > "$BASE/backup/.keys-recorded"
+fi
+if [ ! -f "$KEYS" ]; then
+    if [ -f /etc/icewm/keys ]; then cp /etc/icewm/keys "$KEYS"
+    elif [ -f /usr/share/icewm/keys ]; then cp /usr/share/icewm/keys "$KEYS"
+    else : > "$KEYS"; fi
+fi
+sed -i '/^# BEGIN win11-inspired keys$/,/^# END win11-inspired keys$/d' "$KEYS"
+printf '\n%s\n' '# BEGIN win11-inspired keys' >> "$KEYS"
+if ! grep -qiE '^[[:space:]]*(key|runonce|switchkey)[[:space:]]*"Super\+e"' "$KEYS"; then
+    printf 'key "Super+e" "%s"\n' "$BASE/launch-file-manager" >> "$KEYS"
+fi
+if ! grep -qiE '^[[:space:]]*(key|runonce|switchkey)[[:space:]]*"Super\+i"' "$KEYS" && command -v lxappearance >/dev/null 2>&1; then
+    printf 'key "Super+i" lxappearance\n' >> "$KEYS"
+fi
+printf '%s\n' '# END win11-inspired keys' >> "$KEYS"
+
 STARTUP="$HOME/.icewm/startup"
 if [ ! -f "$STARTUP" ]; then printf "#!/bin/sh\n" > "$STARTUP"; fi
 if ! grep -q '# win11-inspired startup' "$STARTUP"; then

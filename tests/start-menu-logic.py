@@ -43,7 +43,7 @@ apps = [App('Terminal', 'term.desktop'), App('Files', 'files.desktop'),
         App('Firefox', 'firefox.desktop'), App('Hidden', 'hidden.desktop', False),
         App('Duplicate', 'files.desktop')]
 with patch.object(Gio.AppInfo, 'get_all', return_value=apps):
-    assert [a.name for a in menu.visible_apps()] == ['Files', 'Terminal']
+    assert [a.name for a in menu.visible_apps()] == ['Files', 'Firefox', 'Terminal']
 with patch.object(menu.shutil, 'which', side_effect=lambda name: '/bin/' + name if name in ('pcmanfm', 'lxterminal') else None):
     pins = menu.candidate_pins()
     assert [p[0] for p in pins] == ['Files', 'Terminal']
@@ -75,6 +75,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert [p.name for _, p in menu.recent_files(root)] == ['new.txt', 'a file.txt']
     assert [p.name for _, p in menu.recent_files(root, max_entries=1)] == ['new.txt']
     assert menu.recent_files(root / 'missing') == []
+    assert [p.name for p in menu.matching_documents('FILE', root)] == ['a file.txt']
+    assert menu.matching_documents('', root) == []
+    assert menu.matching_documents('link', root) == []
 
 class Entry:
     def get_text(self): return 'ter'

@@ -59,6 +59,12 @@ def main():
     width, height = map(int, dimensions.groups())
     with tempfile.TemporaryDirectory(prefix='gtk-desktop-') as home:
         env = dict(os.environ, HOME=home, USER='demo', GTK_CSD='0')
+        fake_bin = Path(home, 'test-bin')
+        fake_bin.mkdir()
+        browser = fake_bin / 'firefox-esr'
+        browser.write_text('#!/bin/sh\nprintf "opened" > "$HOME/browser-opened"\n')
+        browser.chmod(0o755)
+        env['PATH'] = str(fake_bin) + os.pathsep + env.get('PATH', '')
         Path(home, 'Documents').mkdir()
         Path(home, 'Workspace').mkdir()
         Path(home, 'Documents', 'Example.txt').write_text('Test document')
@@ -74,6 +80,17 @@ def main():
                 processes.append(p)
             time.sleep(1)
             assert all(p.poll() is None for p in processes), 'WM or panel exited'
+            # Exercise the actual desktop-entry launcher, without starting a
+            # network browser or depending on a host browser profile.
+            browser_entry = Path(home, '.local/share/win11-inspired/browser.desktop')
+            assert browser_entry.is_file(), 'Browser desktop entry missing'
+            panel_config = Path(home, '.config/tint2/win11-center.tint2rc').read_text()
+            assert str(browser_entry) in panel_config, 'Browser is not pinned on the panel'
+            run('gio', 'launch', str(browser_entry), env=env)
+            deadline = time.monotonic() + 5
+            while not Path(home, 'browser-opened').exists() and time.monotonic() < deadline:
+                time.sleep(.1)
+            assert Path(home, 'browser-opened').read_text() == 'opened'
             for filename, title, argv in [
                 ('start', 'Linux Start Menu', [str(ROOT / 'assets/desktop/start-menu.py')]),
                 ('quick', 'Linux Quick settings', [str(ROOT / 'assets/desktop/flyouts.py'), 'quick']),

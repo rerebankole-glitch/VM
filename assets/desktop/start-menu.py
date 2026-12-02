@@ -48,6 +48,7 @@ def candidate_pins():
     for label, icon, programs, extra in [
         ('Files', 'system-file-manager', ('pcmanfm', 'spacefm', 'xdg-open'), [str(Path.home())]),
         ('Terminal', 'utilities-terminal', ('lxterminal', 'x-terminal-emulator', 'xterm'), []),
+        ('Browser', 'web-browser', ('firefox-esr', 'firefox', 'chromium', 'chromium-browser', 'google-chrome'), []),
         ('Editor', 'accessories-text-editor', ('mousepad', 'leafpad', 'geany'), []),
         ('Calculator', 'accessories-calculator', ('galculator', 'mate-calc', 'xcalc'), []),
         ('Settings', 'preferences-system', ('antixcc', 'antix-control-centre', 'lxappearance'), []),
@@ -81,14 +82,22 @@ def recent_files(home=None, max_entries=4, scan_limit=250):
     return sorted(items, key=lambda item: (-item[0], str(item[1])))[:max_entries]
 
 
+def matching_documents(query, home=None, limit=12):
+    """Search bounded, non-recursive Documents/Workspace entries, no index."""
+    needle = query.strip().casefold()
+    if not needle:
+        return []
+    return [path for _, path in recent_files(home, max_entries=500)
+            if needle in path.name.casefold()][:limit]
+
+
 def visible_apps():
     apps = []
     seen = set()
     for app in Gio.AppInfo.get_all():
         name = app.get_display_name() or app.get_name() or ''
         ident = app.get_id() or name
-        # The user asked not to add a Firefox button; the browser remains installed.
-        if not name or not app.should_show() or 'firefox' in (ident + name).lower() or ident in seen:
+        if not name or not app.should_show() or ident in seen:
             continue
         seen.add(ident)
         apps.append(app)
@@ -100,6 +109,7 @@ def icon_for_name(name, size=30):
         'system-file-manager': 'icon-files.svg',
         'utilities-terminal': 'icon-terminal.svg',
         'preferences-system': 'icon-settings.svg',
+        'web-browser': 'icon-browser.svg',
     }.get(name)
     path = Path.home() / '.local/share/win11-inspired' / custom if custom else None
     if path and path.is_file():
@@ -156,7 +166,7 @@ class StartMenu(Gtk.Window):
         surface.pack_start(top, True, True, 0)
         self.search = Gtk.SearchEntry()
         self.search.set_name('search')
-        self.search.set_placeholder_text('Search installed apps')
+        self.search.set_placeholder_text('Search apps and documents')
         self.search.connect('search-changed', self.on_search)
         self.search.connect('activate', self.on_search_activate)
         top.pack_start(self.search, False, False, 0)
@@ -305,6 +315,10 @@ class StartMenu(Gtk.Window):
         match = next((app for app in self.apps if query in (app.get_display_name() or '').casefold()), None)
         if match:
             self.launch_app(match)
+            return
+        docs = matching_documents(query)
+        if docs:
+            self.open_recent(docs[0])
 
     def render_apps(self, query=''):
         self.mode = 'apps'
@@ -314,8 +328,9 @@ class StartMenu(Gtk.Window):
         if self.apps is None:
             self.apps = visible_apps()
         matches = [a for a in self.apps if query.casefold() in (a.get_display_name() or '').casefold()]
-        if not matches:
-            self.body.pack_start(label('No matching applications', 'muted'), False, False, 8)
+        documents = matching_documents(query) if query else []
+        if not matches and not documents:
+            self.body.pack_start(label('No matching apps or documents', 'muted'), False, False, 8)
         for app in matches:
             button = Gtk.Button(); button.set_name('app-row')
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -329,6 +344,17 @@ class StartMenu(Gtk.Window):
             button.add(row)
             button.connect('clicked', lambda _button, selected=app: self.launch_app(selected))
             self.body.pack_start(button, False, False, 0)
+        if documents:
+            self.body.pack_start(label('Documents', 'section'), False, False, 4)
+            for path in documents:
+                button = Gtk.Button(); button.set_name('app-row')
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                row.pack_start(icon_for_name('text-x-generic', 24), False, False, 0)
+                title = label(path.name, 'caption'); title.set_ellipsize(Pango.EllipsizeMode.END)
+                row.pack_start(title, True, True, 0)
+                button.add(row); button.set_tooltip_text(str(path))
+                button.connect('clicked', lambda _button, selected=path: self.open_recent(selected))
+                self.body.pack_start(button, False, False, 0)
         self.body.show_all()
         self.scroll.get_vadjustment().set_value(0)
 

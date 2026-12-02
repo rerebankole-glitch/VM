@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -145,4 +145,68 @@ test('fresh GTK defaults are only installed when Fluent exists and never overwri
             execFileSync('python3', ['-c', 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])', join(iconRoot, name)]);
         }
     } finally {rmSync(home, {recursive: true, force: true});}
+});
+
+test('browser launcher uses a real installed browser and preserves argument boundaries', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-browser-'));
+    try {
+        const bin = join(home, 'bin'); mkdirSync(bin);
+        const fake = join(bin, 'firefox-esr');
+        writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/browser-args"\n');
+        chmodSync(fake, 0o755);
+        const env = {...process.env, HOME:home, PATH:`${bin}:/usr/bin:/bin`};
+        execFileSync('sh', [script, '--setup-only'], {env});
+        const base = join(home, '.local/share/win11-inspired');
+        assert.match(readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8'), /launcher_item_app = .*browser\.desktop/);
+        assert.match(readFileSync(join(base, 'browser.desktop'), 'utf8'), /Name=Browser/);
+        execFileSync('sh', [join(base, 'launch-browser'), 'https://example.org/a b'], {env});
+        assert.equal(readFileSync(join(home, 'browser-args'), 'utf8'), 'https://example.org/a b\n');
+    } finally {rmSync(home, {recursive:true, force:true});}
+});
+
+test('desktop hotkeys and open-in-terminal action preserve existing user configuration', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-hotkeys-'));
+    try {
+        const bin = join(home, 'bin'); mkdirSync(bin);
+        for (const cmd of ['pcmanfm', 'lxappearance']) {
+            const path = join(bin, cmd); writeFileSync(path, '#!/bin/sh\n'); chmodSync(path, 0o755);
+        }
+        const term = join(bin, 'lxterminal');
+        writeFileSync(term, '#!/bin/sh\npwd > "$HOME/terminal-cwd"\n'); chmodSync(term, 0o755);
+        mkdirSync(join(home, '.icewm'));
+        writeFileSync(join(home, '.icewm/keys'), 'key "Super+e" user-file-manager\nkey "Alt+x" something\n');
+        const env = {...process.env, HOME:home, PATH:`${bin}:/usr/bin:/bin`};
+        execFileSync('sh', [script, '--setup-only'], {env});
+        execFileSync('sh', [script, '--setup-only'], {env});
+        const keys = readFileSync(join(home, '.icewm/keys'), 'utf8');
+        assert.match(keys, /key "Super\+e" user-file-manager/);
+        assert.equal((keys.match(/key "Super\+e"/g) || []).length, 1);
+        assert.match(keys, /key "Super\+i" lxappearance/);
+        assert.match(keys, /key "Alt\+x" something/);
+        assert.match(readFileSync(join(home, '.local/share/win11-inspired/backup/keys'), 'utf8'), /user-file-manager/);
+        const action = join(home, '.local/share/file-manager/actions/win11-open-terminal.desktop');
+        assert.match(readFileSync(action, 'utf8'), /MimeTypes=inode\/directory/);
+        const target = join(home, 'directory with spaces'); mkdirSync(target);
+        execFileSync('sh', [join(home, '.local/share/win11-inspired/launch-terminal'), target], {env});
+        assert.equal(readFileSync(join(home, 'terminal-cwd'), 'utf8').trim(), target);
+        writeFileSync(action, 'my own action');
+        execFileSync('sh', [script, '--setup-only'], {env});
+        assert.equal(readFileSync(action, 'utf8'), 'my own action');
+    } finally {rmSync(home, {recursive:true, force:true});}
+});
+
+
+test('no browser launcher is pinned when no supported browser is installed', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-no-browser-'));
+    try {
+        const bin = join(home, 'bin'); mkdirSync(bin);
+        // A controlled PATH ensures this test is independent of CI browser packages.
+        for (const tool of ['id', 'dirname', 'mkdir', 'cp', 'cat', 'touch', 'sed', 'grep', 'chmod']) {
+            symlinkSync(`/usr/bin/${tool}`, join(bin, tool));
+        }
+        const env = {...process.env, HOME:home, PATH:bin};
+        execFileSync('/bin/sh', [script, '--setup-only'], {env});
+        const panel = readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8');
+        assert.doesNotMatch(panel, /launcher_item_app = .*browser\.desktop/);
+    } finally {rmSync(home, {recursive:true, force:true});}
 });

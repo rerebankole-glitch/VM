@@ -494,7 +494,7 @@ test("FusionOS desktop session: custom UI systems on the real Debian base", () =
     assert.match(dockerfile, /xwallpaper/, "Dockerfile must ship xwallpaper");
 });
 
-test("Minimal UI: VM cursor swap, best-settings-only hero, dashboard IA, no Firefox entry", () => {
+test("Minimal UI: VM cursor swap, best-settings-only hero and dashboard IA", () => {
     const styles = fs.readFileSync(path.join(ROOT, "app/styles.css"), "utf8");
     const indexSrc = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
     const appSrc = fs.readFileSync(path.join(ROOT, "app/app.js"), "utf8");
@@ -536,9 +536,6 @@ test("Minimal UI: VM cursor swap, best-settings-only hero, dashboard IA, no Fire
     assert.match(appSrc, /switchView\("console"\)/, "booting must land on the Console view");
     assert.match(appSrc, /switchView\("settings"\)/, "settings button must open the Settings view");
 
-    // Firefox is NOT a dock/app entry — Dockerfile pre-warms the profile instead.
-    assert.doesNotMatch(fusionSrc, /id: "firefox"/, "no Firefox app entry in the dock");
-    assert.doesNotMatch(fusionSrc, /mountFirefox/, "no one-click Firefox mount helper");
     assert.match(fusionSrc, /#mountX11Portal/, "desktop must still wire the X11 portal");
     assert.match(indexSrc, /id="fusion_container"/, "FusionOS desktop host must exist for X11 apps");
     assert.match(appSrc, /dom\.btnSettings/, "settings button must stay wired");
