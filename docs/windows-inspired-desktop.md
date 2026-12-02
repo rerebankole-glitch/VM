@@ -35,6 +35,8 @@ After the new Render image is deployed, open **Start → Settings → Appearance
 
 ## Taskbar, shortcuts, and saved homes
 
+The centered taskbar gives open windows more room and distinguishes active, minimized, and attention-requesting windows. Hover for a window title; click to focus or minimize, or scroll over a task to cycle windows. Middle-click no longer closes an application. The slim button at the far right toggles IceWM's actual show-desktop state when `icesh` is installed. It is omitted when that tool is unavailable. The panel is bounded, although a very large number of tray icons or open windows can still crowd a small display; this is not Windows task grouping or overflow.
+
 Click the taskbar **Quick settings** icon for real installed app shortcuts and session status, or click the clock for a local calendar. These panels run only when opened and close on Escape or loss of focus. Render is a container: its Quick settings intentionally does not pretend to change Wi-Fi, sound, brightness, or battery state. The network indicator checks for a default route, not internet connectivity. The clock and calendar use the server's local time.
 
 IceWM's native window tiling is bound to **Super/Windows + Left or Right** for half-screen tiling and **Super + Up or Down** for maximize/restore when those settings are not already customized. The browser or operating system may intercept those combinations, and IceWM's native behavior differs from Windows 11 Snap Layouts. Existing IceWM key preferences are left intact. The theme's generated icons are original rather than Windows assets; the flat IceWM frames and lack of Mica blur are deliberate limits.

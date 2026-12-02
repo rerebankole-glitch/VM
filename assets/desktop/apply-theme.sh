@@ -198,20 +198,53 @@ SVG
 cat > "$BASE/quick.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#e7edf6" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c5-5 13-5 18 0M6 15c3.3-3.2 8.7-3.2 12 0M9.5 18.5c1.4-1.4 3.6-1.4 5 0"/><circle cx="12" cy="22" r="1" fill="#e7edf6" stroke="none"/><path d="M24 11v11M20.5 15h7M20.5 18.5h7"/></svg>
 SVG
+# Only offer the desktop toggle when IceWM's real EWMH control is available.
+SHOW_DESKTOP_ITEM=""
+SHOW_DESKTOP_CONFIG=""
+if command -v icesh >/dev/null 2>&1; then
+    cat > "$BASE/show-desktop" <<'LAUNCH'
+#!/bin/sh
+# Do nothing if the window manager does not report a valid desktop state.
+case "$(icesh desktop 2>/dev/null)" in
+    'desktop 0') exec icesh desktop 1 ;;
+    'desktop 1') exec icesh desktop 0 ;;
+    *) exit 1 ;;
+esac
+LAUNCH
+    chmod +x "$BASE/show-desktop"
+    cat > "$BASE/show-desktop.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="32" viewBox="0 0 10 32"><path d="M5 5v22" stroke="#aebccd" stroke-opacity=".8" stroke-width="1"/></svg>
+SVG
+    SHOW_DESKTOP_ITEM=P
+    SHOW_DESKTOP_CONFIG="button = new
+button_icon = $BASE/show-desktop.svg
+button_tooltip = Show or restore desktop
+button_padding = 4 4 0
+button_max_icon_size = 24
+button_background_id = 2
+button_lclick_command = \"$BASE/show-desktop\""
+fi
 # Full-width clock/tray layer reserves space for maximized windows.
 cat > "$HOME/.config/tint2/win11-base.tint2rc" <<PANEL
 rounded = 0
 border_width = 0
 background_color = #202127 100
 border_color = #202127 100
-panel_items = FSPC
+rounded = 6
+border_width = 0
+background_color = #ffffff 0
+background_color_hover = #ffffff 12
+background_color_pressed = #ffffff 18
+border_color = #ffffff 0
+panel_items = FSPC${SHOW_DESKTOP_ITEM}
 panel_size = 100% 48
 panel_position = bottom center horizontal
-panel_padding = 10 2 6
+panel_padding = 6 2 4
 panel_background_id = 1
 panel_layer = normal
 strut_policy = follow_size
 disable_transparency = 1
+mouse_effects = 1
 systray_padding = 3 3 5
 systray_icon_size = 20
 time1_format = %H:%M
@@ -219,15 +252,18 @@ time1_font = DejaVu Sans 9
 time2_format = %d/%m/%Y
 time2_font = DejaVu Sans 8
 clock_font_color = #e9f1ff 100
-clock_padding = 6 1
-clock_tooltip = Calendar
+clock_padding = 8 3
+clock_background_id = 2
+clock_tooltip = %A, %B %d, %Y · Open calendar
 clock_lclick_command = "$BASE/open-flyout" calendar
 button = new
 button_icon = $BASE/quick.svg
 button_tooltip = Quick settings
 button_padding = 8 4 0
 button_max_icon_size = 24
+button_background_id = 2
 button_lclick_command = "$BASE/open-flyout" quick
+${SHOW_DESKTOP_CONFIG}
 PANEL
 # A compact second panel stays centered as tasks open, with a bounded width to
 # avoid covering the notification area. It does not reserve another strut.
@@ -247,8 +283,30 @@ border_sides = B
 background_color = #ffffff 10
 background_color_hover = #ffffff 15
 border_color = #78baff 100
+rounded = 5
+border_width = 1
+border_sides = B
+background_color = #ffffff 3
+background_color_hover = #ffffff 12
+border_color = #d4e7ff 55
+rounded = 5
+border_width = 2
+border_sides = B
+background_color = #e9a46c 22
+background_color_hover = #e9a46c 30
+border_color = #f7b77b 100
+rounded = 5
+border_width = 1
+border_sides = B
+background_color = #ffffff 0
+background_color_hover = #ffffff 10
+border_color = #d4e7ff 35
+rounded = 6
+border_width = 1
+background_color = #303139 100
+border_color = #595a65 100
 panel_items = PPLT
-panel_size = 38% 48
+panel_size = 52% 48
 panel_position = bottom center horizontal
 panel_shrink = 1
 panel_padding = 2 3 4
@@ -266,7 +324,7 @@ button_background_id = 2
 button_lclick_command = "$BASE/open-start"
 button = new
 button_icon = $BASE/search.svg
-button_tooltip = Search apps
+button_tooltip = Search apps and documents
 button_padding = 8 4 0
 button_max_icon_size = 24
 button_background_id = 2
@@ -286,11 +344,23 @@ task_centered = 1
 task_tooltip = 1
 task_maximum_size = 42 40
 task_padding = 6 7 0
-task_background_id = 0
+task_background_id = 4
 task_active_background_id = 3
+task_urgent_background_id = 5
+task_iconified_background_id = 6
+urgent_nb_of_blink = 4
+task_thumbnail = 0
+tooltip_padding = 9 6
+tooltip_show_timeout = 0.5
+tooltip_hide_timeout = 0.15
+tooltip_background_id = 7
+tooltip_font_color = #f4f4f7 100
+tooltip_font = DejaVu Sans 9
 mouse_left = toggle_iconify
-mouse_middle = close
+mouse_middle = none
 mouse_right = none
+mouse_scroll_up = prev_task
+mouse_scroll_down = next_task
 PANEL
 cat > "$BASE/start-panel" <<'START'
 #!/bin/sh

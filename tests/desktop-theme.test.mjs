@@ -46,6 +46,12 @@ test('theme enables centered panel only when its required tools exist', () => {
         assert.match(panel, /panel_items = PPLT/);
         assert.match(panel, /button_tooltip = Search apps/);
         assert.match(panel, /task_active_background_id = 3/);
+        assert.match(panel, /task_background_id = 4/);
+        assert.match(panel, /task_urgent_background_id = 5/);
+        assert.match(panel, /task_iconified_background_id = 6/);
+        assert.match(panel, /mouse_middle = none/);
+        assert.match(panel, /mouse_scroll_down = next_task/);
+        assert.match(panel, /panel_size = 52% 48/);
         assert.match(readFileSync(join(home, '.local/share/win11-inspired/open-start'), 'utf8'), /xdotool key ctrl\+Escape/);
         assert.match(readFileSync(join(home, '.local/share/win11-inspired/start-menu.py'), 'utf8'), /class StartMenu/);
     } finally { rmSync(home, { recursive: true, force: true }); }
@@ -208,5 +214,32 @@ test('no browser launcher is pinned when no supported browser is installed', () 
         execFileSync('/bin/sh', [script, '--setup-only'], {env});
         const panel = readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8');
         assert.doesNotMatch(panel, /launcher_item_app = .*browser\.desktop/);
+        assert.match(readFileSync(join(home, '.config/tint2/win11-base.tint2rc'), 'utf8'), /panel_items = FSPC\s*$/m);
+    } finally {rmSync(home, {recursive:true, force:true});}
+});
+
+
+test('show desktop only appears with IceWM control and toggles reported state safely', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-toggle-'));
+    try {
+        const bin = join(home, 'bin'); mkdirSync(bin);
+        const fake = join(bin, 'icesh');
+        writeFileSync(fake, `#!/bin/sh
+if [ "$#" = 1 ]; then cat "$HOME/state"; else printf "%s\n" "$*" > "$HOME/result"; fi
+`); chmodSync(fake, 0o755);
+        const env = {...process.env, HOME:home, PATH:`${bin}:/usr/bin:/bin`};
+        execFileSync('sh', [script, '--setup-only'], {env});
+        const base = join(home, '.local/share/win11-inspired');
+        const panel = readFileSync(join(home, '.config/tint2/win11-base.tint2rc'), 'utf8');
+        assert.match(panel, /panel_items = FSPCP/);
+        assert.match(panel, /button_lclick_command = ".*show-desktop"/);
+        for (const [state, target] of [['desktop 0', 'desktop 1'], ['desktop 1', 'desktop 0']]) {
+            writeFileSync(join(home, 'state'), state);
+            execFileSync('sh', [join(base, 'show-desktop')], {env});
+            assert.equal(readFileSync(join(home, 'result'), 'utf8').trim(), target);
+        }
+        writeFileSync(join(home, 'state'), 'unknown');
+        assert.throws(() => execFileSync('sh', [join(base, 'show-desktop')], {env}));
+        assert.equal(readFileSync(join(home, 'result'), 'utf8').trim(), 'desktop 0');
     } finally {rmSync(home, {recursive:true, force:true});}
 });

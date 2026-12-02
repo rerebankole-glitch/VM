@@ -91,6 +91,28 @@ def main():
             while not Path(home, 'browser-opened').exists() and time.monotonic() < deadline:
                 time.sleep(.1)
             assert Path(home, 'browser-opened').read_text() == 'opened'
+            # Exercise the right-edge show-desktop button on a real IceWM
+            # window, not just the generated shell script.
+            terminal = subprocess.Popen(['lxterminal', '--title', 'Taskbar smoke window'], env=env,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            processes.append(terminal)
+            window('Taskbar smoke window')
+            assert run('icesh', 'desktop', env=env).stdout.strip() == 'desktop 0'
+            for state in ('desktop 1', 'desktop 0'):
+                run('xdotool', 'mousemove', str(width - 15), str(height - 24), 'click', '1')
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    if run('icesh', 'desktop', env=env).stdout.strip() == state:
+                        break
+                    time.sleep(.1)
+                else:
+                    raise AssertionError('Taskbar desktop button did not set ' + state)
+            # Center panel has a bounded width and cannot reach the right edge
+            # even as tasks appear; this is checked at both CI display sizes.
+            center_id = run('xdotool', 'search', '--onlyvisible', '--pid', str(processes[2].pid)).stdout.strip().splitlines()[-1]
+            center = geometry(center_id)
+            assert center['X'] >= 0 and center['X'] + center['WIDTH'] <= width - 100, center
+            shot(f'taskbar-{width}x{height}.png')
             for filename, title, argv in [
                 ('start', 'Linux Start Menu', [str(ROOT / 'assets/desktop/start-menu.py')]),
                 ('quick', 'Linux Quick settings', [str(ROOT / 'assets/desktop/flyouts.py'), 'quick']),
