@@ -79,6 +79,21 @@ RUN firefox-esr --headless --screenshot /tmp/ff-warm.png about:blank >/dev/null 
     done; \
     rm -f /tmp/ff-warm.png
 
+# Pre-generate the FusionOS desktop wallpaper at build so the X11 session
+# always has its background — a missing wallpaper plus a late IceWM repaint
+# is what leaves the GRAY X root on screen.
+RUN convert -size 1366x768 gradient:'#0b1120-#1e293b' \
+        -fill '#38bdf8' -stroke none -draw "polygon 683,268 739,324 683,380 627,324" \
+        -fill '#0f172a' -draw "polygon 683,292 715,324 683,356 651,324" \
+        -fill none -stroke '#38bdf8' -strokewidth 2 -draw "line 480,414 886,414" \
+        -stroke none -font DejaVu-Sans-Bold -pointsize 52 -fill '#f8fafc' \
+        -gravity center -annotate +0+96 "FusionOS" \
+        -font DejaVu-Sans -pointsize 17 -fill '#94a3b8' \
+        -annotate +0+152 "Windows + macOS + Linux  ·  real Debian x86_64" \
+        /home/demo/fusionos-wallpaper.png >/dev/null 2>&1 || \
+    convert -size 1366x768 gradient:'#0b1120-#1e293b' \
+        /home/demo/fusionos-wallpaper.png >/dev/null 2>&1 || true
+
 EXPOSE 7860
 
 CMD ["/opt/novnc-gateway/start-container.sh"]

@@ -896,6 +896,57 @@ async def _detector_guard(app: web.Application) -> None:
         await asyncio.sleep(2)
 
 
+async def _desktop_guard(app: web.Application) -> None:
+    """Revive the X11 session if IceWM dies while X is up.
+
+    A dead window manager leaves the classic GRAY X root on screen: the
+    user sees nothing but gray with no way to recover. When :1 exists but
+    no WM process does for three consecutive probes, strike xstartup again
+    — it re-applies the wallpaper / dark background, then relaunches IceWM.
+    """
+    xstartup = pathlib.Path(HOME_DIR) / ".vnc" / "xstartup"
+    x_socket = pathlib.Path("/tmp/.X11-unix/X1")
+    misses = 0
+    last_restart = 0.0
+    while True:
+        try:
+            wm_up = False
+            if x_socket.exists():
+                for name in ("icewm", "icewm-session"):
+                    rc = subprocess.run(
+                        ["pgrep", "-x", name],
+                        capture_output=True,
+                        timeout=3,
+                    ).returncode
+                    if rc == 0:
+                        wm_up = True
+                        break
+            misses = 0 if wm_up else misses + 1
+            now = time.monotonic()
+            if (
+                misses >= 3
+                and xstartup.exists()
+                and x_socket.exists()
+                and now - last_restart > 20
+            ):
+                last_restart = now
+                misses = 0
+                log_path = pathlib.Path(HOME_DIR) / ".vnc" / "session.log"
+                subprocess.Popen(
+                    [
+                        "/bin/sh",
+                        "-c",
+                        f"DISPLAY=:1 {xstartup} >> {log_path} 2>&1",
+                    ],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+        except Exception:
+            pass
+        await asyncio.sleep(5)
+
+
 def create_app() -> web.Application:
     app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/api/health", handle_health)
@@ -913,9 +964,10 @@ def create_app() -> web.Application:
     async def _start_guard(a: web.Application) -> None:
         a["detectorGuard"] = asyncio.create_task(_detector_guard(a))
         a["gpuProbe"] = asyncio.create_task(_probe_gpu_later())
+        a["desktopGuard"] = asyncio.create_task(_desktop_guard(a))
 
     async def _stop_guard(a: web.Application) -> None:
-        for key in ("detectorGuard", "gpuProbe"):
+        for key in ("detectorGuard", "gpuProbe", "desktopGuard"):
             task = a.get(key)
             if task is not None:
                 task.cancel()

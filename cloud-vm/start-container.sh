@@ -124,6 +124,11 @@ if command -v convert >/dev/null 2>&1 && [ ! -f "$HOME/fusionos-wallpaper.png" ]
         -font DejaVu-Sans -pointsize 17 -fill '#94a3b8' \
         -annotate +0+152 "Windows + macOS + Linux  ·  real Debian x86_64" \
         "$HOME/fusionos-wallpaper.png" >/dev/null 2>&1 || true
+    # Font/tooling hiccup fallback: plain gradient so the file ALWAYS exists.
+    if [ ! -f "$HOME/fusionos-wallpaper.png" ]; then
+        convert -size 1366x768 gradient:'#0b1120-#1e293b' \
+            "$HOME/fusionos-wallpaper.png" >/dev/null 2>&1 || true
+    fi
 fi
 
 # Root menu — the Windows/Start-style menu system for the session.
@@ -157,16 +162,18 @@ cat > "$HOME/.vnc/xstartup" <<'EOF'
 #!/bin/sh
 unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
-# Apply the FusionOS wallpaper now AND again once IceWM is up: IceWM draws
-# its own theme background at startup, which can cover the first apply.
-if command -v xwallpaper >/dev/null 2>&1 && [ -f "$HOME/fusionos-wallpaper.png" ]; then
-    xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null || xsetroot -solid "#0b1120" 2>/dev/null || true
-    ( sleep 3
-      xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null || true
-    ) &
-else
+# Paint the FusionOS desktop background. IceWM redraws its theme background
+# when it starts (and a dead/missing wallpaper used to leave the classic
+# GRAY X root visible), so ALWAYS re-apply after the WM is up — wallpaper
+# when present, solid dark navy as the guaranteed fallback.
+fusion_apply_bg() {
+    if command -v xwallpaper >/dev/null 2>&1 && [ -f "$HOME/fusionos-wallpaper.png" ]; then
+        xwallpaper --zoom "$HOME/fusionos-wallpaper.png" 2>/dev/null && return 0
+    fi
     xsetroot -solid "#0b1120" 2>/dev/null || true
-fi
+}
+fusion_apply_bg
+( sleep 3; fusion_apply_bg; sleep 4; fusion_apply_bg ) &
 if command -v dbus-launch >/dev/null 2>&1; then
     exec dbus-launch --exit-with-session icewm-session
 fi
