@@ -109,8 +109,12 @@ def main():
                     raise AssertionError('Taskbar desktop button did not set ' + state)
             # Center panel has a bounded width and cannot reach the right edge
             # even as tasks appear; this is checked at both CI display sizes.
-            center_id = run('xdotool', 'search', '--onlyvisible', '--pid', str(processes[2].pid)).stdout.strip().splitlines()[-1]
-            center = geometry(center_id)
+            panel_ids = run('xdotool', 'search', '--onlyvisible', '--class', '^Tint2$').stdout.strip().splitlines()
+            panels = [geometry(panel_id) for panel_id in panel_ids]
+            # tint2's dock window does not reliably expose _NET_WM_PID.
+            centered = [g for g in panels if g['WIDTH'] < width and g['HEIGHT'] <= 60]
+            assert len(centered) == 1, panels
+            center = centered[0]
             assert center['X'] >= 0 and center['X'] + center['WIDTH'] <= width - 100, center
             shot(f'taskbar-{width}x{height}.png')
             for filename, title, argv in [
