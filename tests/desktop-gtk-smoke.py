@@ -125,7 +125,7 @@ def main():
             shot(f'taskbar-{width}x{height}.png')
             run('icesh', 'windowlist', env=env)
             try:
-                list_window = window('Window list')
+                list_window = window('WindowList')
             except AssertionError as exc:
                 tree = subprocess.run(['xwininfo', '-root', '-tree'], text=True, capture_output=True, timeout=3).stdout
                 raise AssertionError(f'{exc}\nWindow tree:\n{tree[-2700:]}') from exc
