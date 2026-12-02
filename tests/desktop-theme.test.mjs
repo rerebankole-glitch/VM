@@ -35,6 +35,43 @@ test('theme enables centered panel only when its required tools exist', () => {
         execFileSync('sh', [script, '--setup-only'], { env: { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin` } });
         assert.match(readFileSync(join(home, '.icewm/preferences'), 'utf8'), /ShowTaskBar=0/);
         assert.match(readFileSync(join(home, '.config/tint2/win11-base.tint2rc'), 'utf8'), /strut_policy = follow_size/);
-        assert.match(readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8'), /button_lclick_command = xdotool key ctrl\+Escape/);
+        const panel = readFileSync(join(home, '.config/tint2/win11-center.tint2rc'), 'utf8');
+        assert.match(panel, /button_lclick_command = ".*open-start"/);
+        assert.match(panel, /task_active_background_id = 3/);
+        assert.match(readFileSync(join(home, '.local/share/win11-inspired/open-start'), 'utf8'), /xdotool key ctrl\+Escape/);
+        assert.match(readFileSync(join(home, '.local/share/win11-inspired/start-menu.py'), 'utf8'), /class StartMenu/);
     } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+
+test('Start menu fallback opens IceWM when Python GTK is missing', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-start-fallback-'));
+    try {
+        const bin = join(home, 'bin'); mkdirSync(bin);
+        const fakePython = join(bin, 'python3');
+        const fakeXdotool = join(bin, 'xdotool');
+        writeFileSync(fakePython, '#!/bin/sh\nexit 1\n'); chmodSync(fakePython, 0o755);
+        writeFileSync(fakeXdotool, '#!/bin/sh\nprintf "%s" "$*" > "$HOME/fallback"\n'); chmodSync(fakeXdotool, 0o755);
+        const env = { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin` };
+        execFileSync('sh', [script, '--setup-only'], { env });
+        execFileSync('sh', [join(home, '.local/share/win11-inspired/open-start')], { env });
+        assert.equal(readFileSync(join(home, 'fallback'), 'utf8'), 'key ctrl+Escape');
+    } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('Start menu ships a syntax-valid launcher and guest share includes it', () => {
+    execFileSync('python3', ['-c', "import ast, pathlib; ast.parse(pathlib.Path('assets/desktop/start-menu.py').read_text())"]);
+    const launcher = readFileSync('assets/desktop/start-menu.py', 'utf8');
+    assert.match(launcher, /Gio.AppInfo.get_all/);
+    assert.match(launcher, /should_show\(\)/);
+    assert.match(launcher, /app.launch\(\[\], None\)/);
+    assert.match(launcher, /get_display_name/);
+    assert.doesNotMatch(launcher, /shell=True/);
+    assert.match(readFileSync('app/app.js', 'utf8'), /"apply-theme.sh", "start-menu.py", "win11-wallpaper.jpg"/);
+});
+
+
+test('Start menu lists real visible applications and launches without a shell', () => {
+    const result = execFileSync('python3', ['tests/start-menu-logic.py'], { encoding: 'utf8' });
+    assert.match(result, /Start menu logic passed/);
 });

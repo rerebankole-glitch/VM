@@ -445,7 +445,7 @@
                             <h4>Windows 11-inspired antiX appearance</h4>
                             <p>Boot antiX with the 9P share enabled, then share the theme files. In the guest terminal run:</p>
                             <code class="theme-command">sudo mkdir -p /mnt/host &amp;&amp; sudo mount -t 9p -o trans=virtio host9p /mnt/host &amp;&amp; sh /mnt/host/apply-theme.sh</code>
-                            <p>For a centered panel, antiX needs <code>tint2</code> and <code>xdotool</code>. Without them the IceWM taskbar remains available. Use Save VM to keep changes.</p>
+                            <p>For the centered panel, antiX needs <code>tint2</code> and <code>xdotool</code>. The new Start menu also needs Python GTK 3; otherwise the normal IceWM menu is used. Use Save VM to keep changes.</p>
                             <button type="button" class="btn btn-xs" id="btn-share-theme" disabled>Share theme with antiX</button>
                         </div>
                         <div class="row-actions">
@@ -720,6 +720,6 @@
     </div>
 
     <script src="assets/v86/libv86.js?v=mouse-3"></script>
-    <script type="module" src="app/app.js?v=render-perf-1"></script>
+    <script type="module" src="app/app.js?v=win11-menu-2"></script>
 </body>
 </html>

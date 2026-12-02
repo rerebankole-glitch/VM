@@ -14,21 +14,25 @@ if [ ! -d "$BASE/backup" ]; then
     done
 fi
 [ ! -f "$SOURCE_DIR/win11-wallpaper.jpg" ] || cp "$SOURCE_DIR/win11-wallpaper.jpg" "$BASE/wallpaper.jpg"
+[ ! -f "$SOURCE_DIR/start-menu.py" ] || cp "$SOURCE_DIR/start-menu.py" "$BASE/start-menu.py"
 cat > "$HOME/.icewm/themes/Win11Inspired/default.theme" <<'THEME'
 ThemeDescription="Windows 11 inspired dark"
 Look=flat
-TitleBarHeight=32
+TitleBarHeight=34
+TitleButtonsSupported="xmis"
+TitleButtonsLeft="s"
+TitleButtonsRight="xmi"
 BorderSizeX=2
 BorderSizeY=2
 ColorNormalBorder="#30394c"
 ColorActiveBorder="#739ad2"
-ColorNormalTitleBar="#202737"
-ColorActiveTitleBar="#273249"
+ColorNormalTitleBar="#202126"
+ColorActiveTitleBar="#292a30"
 ColorNormalTitleBarText="#aebbd0"
 ColorActiveTitleBarText="#ffffff"
 ColorNormalButton="#273249"
-ColorNormalMenu="#202737"
-ColorActiveMenuItem="#394a64"
+ColorNormalMenu="#202126"
+ColorActiveMenuItem="#3d4048"
 ColorNormalMenuItemText="#e8eef8"
 ColorActiveMenuItemText="#ffffff"
 ColorDisabledMenuItemText="#79879b"
@@ -71,6 +75,16 @@ for app in lxterminal x-terminal-emulator xterm; do
 done
 LAUNCH
 chmod +x "$BASE/launch-file-manager" "$BASE/launch-terminal"
+cat > "$BASE/open-start" <<'LAUNCH'
+#!/bin/sh
+# Launch the richer menu only when the GTK Python bindings are available;
+# IceWM's native menu remains a guaranteed, keyboard-accessible fallback.
+if [ -r "$HOME/.local/share/win11-inspired/start-menu.py" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$HOME/.local/share/win11-inspired/start-menu.py" && exit 0
+fi
+exec xdotool key ctrl+Escape
+LAUNCH
+chmod +x "$BASE/open-start"
 cat > "$BASE/files.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -92,8 +106,8 @@ SVG
 cat > "$HOME/.config/tint2/win11-base.tint2rc" <<'PANEL'
 rounded = 0
 border_width = 0
-background_color = #192338 100
-border_color = #192338 100
+background_color = #202127 100
+border_color = #202127 100
 panel_items = FSC
 panel_size = 100% 48
 panel_position = bottom center horizontal
@@ -116,13 +130,19 @@ PANEL
 cat > "$HOME/.config/tint2/win11-center.tint2rc" <<PANEL
 rounded = 0
 border_width = 0
-background_color = #192338 100
-border_color = #192338 100
+background_color = #202127 100
+border_color = #202127 100
 rounded = 6
 border_width = 0
-background_color = #33465f 100
-background_color_hover = #435b7a 100
-border_color = #33465f 100
+background_color = #ffffff 0
+background_color_hover = #ffffff 12
+border_color = #ffffff 0
+rounded = 4
+border_width = 2
+border_sides = B
+background_color = #ffffff 10
+background_color_hover = #ffffff 15
+border_color = #78baff 100
 panel_items = PLT
 panel_size = 64% 48
 panel_position = bottom center horizontal
@@ -135,11 +155,11 @@ disable_transparency = 1
 mouse_effects = 1
 button = new
 button_icon = $BASE/start.svg
-button_tooltip = Applications (Ctrl+Esc)
+button_tooltip = Start (Linux applications)
 button_padding = 8 4 0
 button_max_icon_size = 24
 button_background_id = 2
-button_lclick_command = xdotool key ctrl+Escape
+button_lclick_command = "$BASE/open-start"
 launcher_item_app = $BASE/files.desktop
 launcher_item_app = $BASE/terminal.desktop
 launcher_padding = 2 2 5
@@ -155,7 +175,7 @@ task_tooltip = 1
 task_maximum_size = 42 40
 task_padding = 6 7 0
 task_background_id = 0
-task_active_background_id = 2
+task_active_background_id = 3
 mouse_left = toggle_iconify
 mouse_middle = close
 mouse_right = none

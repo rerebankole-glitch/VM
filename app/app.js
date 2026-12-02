@@ -3071,8 +3071,8 @@ function bindEvents() {
     dom.btnShareTheme.addEventListener("click", async () => {
         dom.btnShareTheme.disabled = true;
         try {
-            for (const name of ["apply-theme.sh", "win11-wallpaper.jpg"]) {
-                const response = await fetch(`assets/desktop/${name}?v=1`);
+            for (const name of ["apply-theme.sh", "start-menu.py", "win11-wallpaper.jpg"]) {
+                const response = await fetch(`assets/desktop/${name}?v=2`);
                 if (!response.ok) throw new Error(`Could not load ${name} (${response.status}).`);
                 await engine.createSharedFile(name, new Uint8Array(await response.arrayBuffer()));
             }
