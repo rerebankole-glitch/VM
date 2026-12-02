@@ -54,6 +54,37 @@ try {
         );
     }
 
+    // A connected desktop stage is absolutely positioned; with the v86
+    // screen hidden it must still have usable height and be visibly on top.
+    // Checking a canvas pixel alone would miss a zero-height clipped stage.
+    for (const size of [{ width: 1366, height: 820 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(size);
+        await page.click('.nav-item[data-nav="console"]');
+        await page.evaluate(() => {
+            document.querySelector('#screen_container').hidden = true;
+            const stage = document.querySelector('#novnc_container');
+            stage.hidden = false;
+            stage.style.background = 'rgb(255, 0, 255)';
+        });
+        await page.waitForTimeout(300); // allow view transition to finish
+        const geometry = await page.evaluate(() => {
+            const viewport = document.querySelector('#viewport');
+            const stage = document.querySelector('#novnc_container');
+            const rect = stage.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return { height: rect.height, viewportHeight: viewport.getBoundingClientRect().height, hitStage: hit === stage };
+        });
+        assert.ok(geometry.height > 100 && geometry.viewportHeight > 100, `console stage must have height at ${size.width}px`);
+        assert.equal(geometry.hitStage, true, `console stage must be visible at ${size.width}px`);
+        await page.evaluate(() => {
+            const stage = document.querySelector('#novnc_container');
+            stage.hidden = true;
+            stage.style.background = '';
+            document.querySelector('#screen_container').hidden = false;
+        });
+    }
+    await page.setViewportSize({ width: 1366, height: 820 });
+
     // Settings topbar button opens the Settings view; Escape returns to Overview
     await page.click("#btn-settings");
     assert.equal(await page.isVisible('.view[data-view="settings"].is-active'), true);

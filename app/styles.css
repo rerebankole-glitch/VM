@@ -2522,6 +2522,9 @@ body {
 
 .viewport.view.is-active {
     display: flex;
+    /* The desktop stages are absolutely positioned and don't give the
+       viewport intrinsic height. Fill the available view area instead. */
+    height: 100%;
 }
 
 .view-title {

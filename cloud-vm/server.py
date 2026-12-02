@@ -7,7 +7,6 @@ Unified port-7860 `noVNC` WebSocket RFB (`/websockify`) + Owner Auth Gate
 """
 
 import asyncio
-import base64
 import json
 import mimetypes
 import os
@@ -320,56 +319,6 @@ async def _probe_gpu_later() -> None:
         GPU_INFO.update({"ok": False, "probing": False})
 
 
-def _log_tail(path: pathlib.Path, limit: int = 4000) -> str | None:
-    """Tail a session log for /api/health diagnostics (gray/black screen debugging)."""
-    try:
-        if not path.is_file():
-            return None
-        data = path.read_bytes()[-limit:]
-        return data.decode("utf-8", errors="replace")
-    except Exception:
-        return None
-
-
-def _desktop_probe() -> dict:
-    """Capture the live X screen + WM state for /api/health?shot=1 diagnostics."""
-    out: dict = {"wmRunning": False}
-    try:
-        a = subprocess.run(["pgrep", "-x", "icewm"], capture_output=True, timeout=3)
-        b = subprocess.run(["pgrep", "-x", "icewm-session"], capture_output=True, timeout=3)
-        out["wmRunning"] = bool((a.stdout or b.stdout or b"").strip())
-    except Exception:
-        pass
-    env = {**os.environ, "DISPLAY": ":1", "HOME": HOME_DIR}
-    png = pathlib.Path("/tmp/fusion-screen-probe.png")
-    jpg = pathlib.Path("/tmp/fusion-screen-probe.jpg")
-    try:
-        png.unlink(missing_ok=True)
-        jpg.unlink(missing_ok=True)
-        subprocess.run(
-            ["import", "-display", ":1", "-window", "root", str(png)],
-            timeout=8, env=env, capture_output=True,
-        )
-        if png.is_file():
-            subprocess.run(
-                ["convert", str(png), "-resize", "560x", "-quality", "55", str(jpg)],
-                timeout=8, env=env, capture_output=True,
-            )
-            data = jpg.read_bytes() if jpg.is_file() else b""
-            if data and len(data) < 80000:
-                out["shot"] = base64.b64encode(data).decode("ascii")
-            out["shotKB"] = round(len(data) / 1024, 1)
-    except Exception as exc:
-        out["shotErr"] = f"{type(exc).__name__}: {exc}"[:140]
-    finally:
-        try:
-            png.unlink(missing_ok=True)
-            jpg.unlink(missing_ok=True)
-        except Exception:
-            pass
-    return out
-
-
 def read_host_specs() -> dict:
     cores = os.cpu_count() or 2
     cpu_model = "x86_64 Native Server CPU"
@@ -417,8 +366,6 @@ def read_host_specs() -> dict:
     return {
         "ok": True,
         "vncReady": is_vnc_ready(),
-        "xvncLogTail": _log_tail(pathlib.Path(HOME_DIR) / ".vnc" / "xvnc.log"),
-        "sessionLogTail": _log_tail(pathlib.Path(HOME_DIR) / ".vnc" / "session.log"),
         "cpuCores": cores,
         "cpus": cores,
         "cpuModel": cpu_model,
@@ -534,8 +481,6 @@ async def handle_health(request: web.Request) -> web.Response:
     if upstream:
         return await proxy_upstream_http(request, upstream)
     specs = read_host_specs()
-    if request.query.get("shot"):
-        specs.update(await asyncio.to_thread(_desktop_probe))
     return web.json_response(specs, headers={"Cache-Control": "no-store"})
 
 
