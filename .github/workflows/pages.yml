@@ -74,8 +74,20 @@ jobs:
                   sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils icewm tint2 xdotool python3-gi gir1.2-gtk-3.0 librsvg2-common imagemagick pcmanfm lxterminal lxappearance
             - name: Check desktop popups at two display sizes
               run: |
-                  xvfb-run -a -s '-screen 0 1152x768x24' /usr/bin/python3 tests/desktop-gtk-smoke.py
-                  xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 tests/desktop-gtk-smoke.py
+                  set +e
+                  for screen in 1152x768x24 800x600x24; do
+                      xvfb-run -a -s "-screen 0 $screen" /usr/bin/python3 tests/desktop-gtk-smoke.py > "$RUNNER_TEMP/desktop-smoke.log" 2>&1
+                      result=$?
+                      cat "$RUNNER_TEMP/desktop-smoke.log"
+                      if [ "$result" -ne 0 ]; then
+                          details=$(tail -c 3500 "$RUNNER_TEMP/desktop-smoke.log")
+                          details="${details//'%'/'%25'}"
+                          details="${details//$'\r'/'%0D'}"
+                          details="${details//$'\n'/'%0A'}"
+                          echo "::error title=GTK desktop smoke failure::$details"
+                          exit "$result"
+                      fi
+                  done
             - name: Save desktop screenshots
               if: always()
               uses: actions/upload-artifact@v4
