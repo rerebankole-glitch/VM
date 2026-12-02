@@ -167,6 +167,8 @@ const dom = {
     turboCacheBadge: $("turbo-cache-badge"),
     btnClearLocalSource: $("btn-clear-local-source"),
     btnHeroBoot: $("btn-hero-boot"),
+    btnOsLaunch: $("btn-os-launch"),
+    btnOsConsole: $("btn-os-console"),
     btnHeroX11Boot: $("btn-hero-x11-boot"),
     btnHeroColdBoot: $("btn-hero-cold-boot"),
     btnHeroResume: $("btn-hero-resume"),
@@ -2620,6 +2622,8 @@ function bindEvents() {
     // Primary Start buttons: automatically load saved VM if one exists for the selected edition!
     dom.btnBoot.addEventListener("click", () => startOrResumeMachine());
     dom.btnHeroBoot.addEventListener("click", () => startOrResumeMachine());
+    dom.btnOsLaunch?.addEventListener("click", () => startOrResumeMachine());
+    dom.btnOsConsole?.addEventListener("click", () => switchView("console"));
     dom.btnHeroColdBoot.addEventListener("click", () => {
         if (isNovncConfigured()) {
             bootNoVncMachine({ autoRestore: false });
