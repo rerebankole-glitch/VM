@@ -62,7 +62,7 @@ import {
     getOrCreateSaveKey,
     normalizeNoVncEndpoint,
     wakeOrDiscoverGithubCodespace,
-} from "./novnc.js?win11-style=1";
+} from "./novnc.js?restore-guard=1";
 import { SessionStore, autoSaveIdFor } from "./sessions.js";
 import {
     fetchWithProgress,
@@ -358,6 +358,7 @@ const state = {
     novncSaveKey: getOrCreateSaveKey(savedPrefs.novncSaveKey || ""),
     novncCloudMeta: null,
     savingNovnc: false,
+    novncRestoreFailed: false,
     savingFusion: false,
 
     sourceMode: "stream", // stream | file | url
@@ -1661,6 +1662,7 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
         hideLoading();
         const elapsedSec = ((performance.now() - state.bootStartedAt) / 1000).toFixed(2);
         const restored = res?.wakeInfo?.restore?.restored;
+        state.novncRestoreFailed = Boolean(res?.wakeInfo?.restore?.warning || res?.wakeInfo?.warning);
         const activeHost = ep.hostLabel || ep.host;
         if (usedRenderFallback) {
             showAlert(
@@ -1668,7 +1670,11 @@ async function bootNoVncMachine({ autoRestore = true } = {}) {
                 { tone: "info", autoHideMs: 6500 },
             );
         }
-        if (restored) {
+        if (state.novncRestoreFailed) {
+            dom.metricSave.textContent = "Restore failed";
+            showAlert("Your saved cloud workspace could not be restored. Do not save over it unless you intend to replace it. Disconnect and Boot to retry; retrying may replace files in the current session.");
+            logEvent("Cloud workspace restore failed; saves require confirmation.");
+        } else if (restored) {
             dom.metricSave.textContent = "Cloud restored";
             logEvent(`Connected noVNC (${activeHost}) + restored /home/demo in ${elapsedSec}s`);
         } else {
@@ -1698,9 +1704,23 @@ async function saveNoVncCloudState({ label = "" } = {}) {
     state.savingNovnc = true;
     syncTransportState();
     try {
-        const res = await novncEngine.saveWorkspace({
-            label: label || "antiX 16 GB Cloud VM",
-        });
+        const saveLabel = label || "antiX 16 GB Cloud VM";
+        const confirmOverwrite = () => window.confirm(
+            "Your previous cloud workspace could not be restored. Saving this session may permanently replace that saved workspace. Cancel to keep the saved copy. Continue and overwrite it?",
+        );
+        let allowOverwriteAfterRestoreFailure = state.novncRestoreFailed;
+        if (allowOverwriteAfterRestoreFailure && !confirmOverwrite()) return null;
+        let res;
+        try {
+            res = await novncEngine.saveWorkspace({label: saveLabel, allowOverwriteAfterRestoreFailure});
+        } catch (error) {
+            // The server also remembers failures from another browser tab.
+            if (error?.code !== "RESTORE_FAILED" || allowOverwriteAfterRestoreFailure) throw error;
+            state.novncRestoreFailed = true;
+            if (!confirmOverwrite()) return null;
+            res = await novncEngine.saveWorkspace({label: saveLabel, allowOverwriteAfterRestoreFailure: true});
+        }
+        state.novncRestoreFailed = false;
         state.lastSavedAt = Date.now();
         const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const bytes = res?.sizeBytes || res?.vault?.meta?.sizeBytes || 0;

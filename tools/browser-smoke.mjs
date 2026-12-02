@@ -322,7 +322,7 @@ try {
     const pastePage = await pasteContext.newPage();
     await pastePage.addInitScript(() => localStorage.setItem("antix-webvm:owner-auth-token:v1", "smoke-token"));
     await pastePage.route("**/functions/v1/novnc-save-vault/**", route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, initialized:true, authenticated:true, exists:false}) }));
-    await pastePage.route('**/app/novnc.js?win11-style=1', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
+    await pastePage.route('**/app/novnc.js?restore-guard=1', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
         export * from './novnc.js?original=1';
         import { NoVncEngine as Base } from './novnc.js?original=1';
         export class NoVncEngine extends Base {
@@ -377,6 +377,45 @@ try {
     await pastePage.click('#paste-close');
     await pastePage.evaluate(() => document.exitFullscreen());
     await pasteContext.close();
+
+    // A failed restore must be visible and saving must require an explicit
+    // overwrite confirmation, including failures reported by another tab.
+    for (const warningOnWake of [true, false]) {
+        const ctx = await browser.newContext({viewport: {width: 900, height: 700}});
+        const guardPage = await ctx.newPage();
+        await guardPage.addInitScript(() => localStorage.setItem("antix-webvm:owner-auth-token:v1", "smoke-token"));
+        await guardPage.route("**/functions/v1/novnc-save-vault/**", route => route.fulfill({status:200, contentType:'application/json', body:JSON.stringify({ok:true, initialized:true, authenticated:true, exists:false})}));
+        await guardPage.route('**/app/novnc.js?restore-guard=1', route => route.fulfill({status:200, contentType:'text/javascript', body: `
+            export * from './novnc.js?original=1';
+            import { NoVncEngine as Base } from './novnc.js?original=1';
+            export class NoVncEngine extends Base {
+                async start() {
+                    this.rfb = {disconnect() {}}; this.state = 'running';
+                    this.dispatchEvent(new CustomEvent('state', {detail:{state:'running'}}));
+                    return {wakeInfo:{restore:${warningOnWake ? "{restored:false, warning:'vault offline'}" : "{restored:false}"}}};
+                }
+                async saveWorkspace(options) {
+                    window.guardSaves = window.guardSaves || [];
+                    window.guardSaves.push(options);
+                    if (!options.allowOverwriteAfterRestoreFailure) {
+                        const error = new Error('Restore failed'); error.code = 'RESTORE_FAILED'; throw error;
+                    }
+                    return {ok:true, sizeBytes:10};
+                }
+            }
+        `}));
+        await guardPage.goto(baseUrl, {waitUntil:'networkidle'});
+        await guardPage.click('#btn-boot');
+        await guardPage.waitForFunction(() => !document.querySelector('#btn-quick-save').disabled);
+        if (warningOnWake) assert.match(await guardPage.textContent('#alert-text'), /could not be restored/i);
+        guardPage.once('dialog', async dialog => { assert.match(dialog.message(), /replace.*saved workspace/i); await dialog.dismiss(); });
+        await guardPage.click('#btn-quick-save');
+        assert.equal(await guardPage.evaluate(() => (window.guardSaves || []).length), warningOnWake ? 0 : 1);
+        guardPage.once('dialog', dialog => dialog.accept());
+        await guardPage.click('#btn-quick-save');
+        await guardPage.waitForFunction(() => (window.guardSaves || []).some(s => s.allowOverwriteAfterRestoreFailure === true));
+        await ctx.close();
+    }
 
     // Touch/no cursor-URI fallback must be a descendant of the fullscreen
     // viewport, not body (which is excluded from the browser fullscreen tree).

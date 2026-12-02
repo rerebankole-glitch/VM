@@ -41,13 +41,16 @@ CODESPACE_HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,110}-\d{2,5}\.app\.github\
 
 BOOTED_AT = time.time()
 RESTORED_KEYS: set[str] = set()
+# A failed restore can leave a fresh or partially extracted home. Do not let a
+# subsequent ordinary save replace the vault until an owner explicitly agrees.
+RESTORE_FAILED_KEYS: set[str] = set()
 SAVE_LOCK = asyncio.Lock()
 VERIFIED_TOKENS: dict[str, float] = {}  # token -> valid_until_monotonic
 
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Save-Key, X-Save-Label, X-Owner-Token, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, X-Save-Key, X-Save-Label, X-Owner-Token, X-Allow-Overwrite-After-Restore-Failure, Authorization",
 }
 
 mimetypes.add_type("application/wasm", ".wasm")
@@ -112,7 +115,7 @@ async def proxy_upstream_http(request: web.Request, upstream_base: str) -> web.R
         "Accept": "application/json",
         "User-Agent": "antiX-Unified-CloudBridge/2.0",
     }
-    for hdr in ("X-Save-Key", "X-Save-Label", "X-Owner-Token", "Content-Type"):
+    for hdr in ("X-Save-Key", "X-Save-Label", "X-Owner-Token", "X-Allow-Overwrite-After-Restore-Failure", "Content-Type"):
         val = request.headers.get(hdr)
         if val:
             headers[hdr] = val
@@ -409,7 +412,7 @@ def _sync_download_and_restore(save_key: str, owner_token: str = "") -> dict:
         raise RuntimeError(f"Vault HTTP {e.code}") from e
 
     if not archive_bytes:
-        return {"ok": True, "restored": False, "exists": False}
+        raise RuntimeError("Vault returned an empty archive")
 
     os.makedirs(HOME_DIR, exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
@@ -509,7 +512,9 @@ async def handle_wake(request: web.Request) -> web.Response:
                 try:
                     restore_info = await asyncio.to_thread(_sync_download_and_restore, save_key, owner_token)
                     RESTORED_KEYS.add(save_key)
+                    RESTORE_FAILED_KEYS.discard(save_key)
                 except Exception as exc:
+                    RESTORE_FAILED_KEYS.add(save_key)
                     restore_info = {"restored": False, "warning": str(exc)}
 
     for _ in range(35):
@@ -543,9 +548,18 @@ async def handle_save(request: web.Request) -> web.Response:
     label = request.headers.get("X-Save-Label") or "Cloud VM Workspace"
     owner_token = extract_owner_token(request)
     async with SAVE_LOCK:
+        if (save_key in RESTORE_FAILED_KEYS and
+                request.headers.get("X-Allow-Overwrite-After-Restore-Failure") != "yes"):
+            return web.json_response({
+                "ok": False, "code": "RESTORE_FAILED",
+                "error": "The saved workspace could not be restored. Saving now could overwrite it."
+            }, status=409)
         try:
             result = await asyncio.to_thread(_sync_archive_and_upload, save_key, label, owner_token)
+            if not isinstance(result, dict) or result.get("ok") is not True:
+                raise RuntimeError("Vault did not confirm the save")
             RESTORED_KEYS.add(save_key)
+            RESTORE_FAILED_KEYS.discard(save_key)
             return web.json_response(result)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
@@ -567,8 +581,11 @@ async def handle_restore(request: web.Request) -> web.Response:
         try:
             result = await asyncio.to_thread(_sync_download_and_restore, save_key, owner_token)
             RESTORED_KEYS.add(save_key)
+            RESTORE_FAILED_KEYS.discard(save_key)
             return web.json_response(result)
         except Exception as exc:
+            RESTORED_KEYS.discard(save_key)
+            RESTORE_FAILED_KEYS.add(save_key)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
 

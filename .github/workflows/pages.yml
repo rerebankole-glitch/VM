@@ -71,7 +71,7 @@ jobs:
             - name: Install isolated desktop test dependencies
               run: |
                   sudo apt-get update -qq
-                  sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils icewm tint2 xdotool python3-gi gir1.2-gtk-3.0 librsvg2-common imagemagick pcmanfm lxterminal lxappearance
+                  sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils icewm tint2 xdotool python3-gi python3-aiohttp gir1.2-gtk-3.0 librsvg2-common imagemagick pcmanfm lxterminal lxappearance
             - name: Check desktop popups at two display sizes
               run: |
                   set +e
@@ -88,6 +88,8 @@ jobs:
                           exit "$result"
                       fi
                   done
+            - name: Check cloud restore safety
+              run: /usr/bin/python3 tests/cloud-restore-integration.py
             - name: Save desktop screenshots
               if: always()
               uses: actions/upload-artifact@v4

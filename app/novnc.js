@@ -739,7 +739,7 @@ export class NoVncEngine extends EventTarget {
         });
     }
 
-    async saveWorkspace({ label = "antiX 16GB Cloud VM" } = {}) {
+    async saveWorkspace({ label = "antiX 16GB Cloud VM", allowOverwriteAfterRestoreFailure = false } = {}) {
         if (!this.endpoint) throw new Error("Connect to the noVNC Cloud VM first.");
         if (!this.saveKey) throw new Error("Missing cloud Save Key.");
         const headers = {
@@ -747,13 +747,16 @@ export class NoVncEngine extends EventTarget {
             "X-Save-Label": label,
         };
         if (this.ownerToken) headers["X-Owner-Token"] = this.ownerToken;
+        if (allowOverwriteAfterRestoreFailure) headers["X-Allow-Overwrite-After-Restore-Failure"] = "yes";
         const res = await this.fetchImpl(`${this.endpoint.httpBase}/api/save${this.endpoint.apiQuery || ""}`, {
             method: "POST",
             headers,
         });
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.ok) {
-            throw new Error(data?.error || `Save failed with HTTP ${res.status}.`);
+            const error = new Error(data?.error || `Save failed with HTTP ${res.status}.`);
+            if (res.status === 409 && data?.code === "RESTORE_FAILED") error.code = "RESTORE_FAILED";
+            throw error;
         }
         const meta = data.meta || data.vault?.meta || null;
         return {

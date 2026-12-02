@@ -563,3 +563,20 @@ test('apply desktop style requires a connected owner and sends only the fixed co
     engine.fetchImpl = async () => new Response(JSON.stringify({ok:true, exitCode:1, stderr:'style failed'}), {status:200});
     await assert.rejects(() => engine.applyDesktopStyle(), /style failed/);
 });
+
+test('cloud save surfaces restore failure and sends override only when explicitly requested', async () => {
+    const requests = [];
+    const engine = new NoVncEngine({fetchImpl: async (_url, options) => {
+        requests.push(options);
+        return options.headers['X-Allow-Overwrite-After-Restore-Failure'] === 'yes'
+            ? new Response(JSON.stringify({ok:true, sizeBytes:10}), {status:200})
+            : new Response(JSON.stringify({ok:false, code:'RESTORE_FAILED', error:'Restore failed'}), {status:409});
+    }});
+    engine.endpoint = {httpBase:'https://example.com', apiQuery:'?upstream=valid'};
+    engine.saveKey = 'axvm_0123456789abcdef';
+    engine.ownerToken = 'test-token';
+    await assert.rejects(() => engine.saveWorkspace(), error => error.code === 'RESTORE_FAILED');
+    assert.equal(requests[0].headers['X-Allow-Overwrite-After-Restore-Failure'], undefined);
+    assert.equal((await engine.saveWorkspace({allowOverwriteAfterRestoreFailure:true})).sizeBytes, 10);
+    assert.equal(requests[1].headers['X-Allow-Overwrite-After-Restore-Failure'], 'yes');
+});
