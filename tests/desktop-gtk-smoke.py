@@ -127,9 +127,8 @@ def main():
             try:
                 list_window = window('Window list')
             except AssertionError as exc:
-                tree = subprocess.run(['xwininfo', '-root', '-tree'], text=True, capture_output=True).stdout
-                clients = subprocess.run(['icesh', 'list'], text=True, capture_output=True, env=env).stdout
-                raise AssertionError(f'{exc}\nWindow tree:\n{tree[-2200:]}\nIceWM clients:\n{clients[-800:]}') from exc
+                tree = subprocess.run(['xwininfo', '-root', '-tree'], text=True, capture_output=True, timeout=3).stdout
+                raise AssertionError(f'{exc}\nWindow tree:\n{tree[-2700:]}') from exc
             run('xdotool', 'windowactivate', '--sync', list_window)
             run('xdotool', 'key', 'Escape')
             for filename, title, argv in [
