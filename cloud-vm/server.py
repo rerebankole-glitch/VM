@@ -784,7 +784,13 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
     if "binary" in [p.strip() for p in offered.split(",")]:
         protocols.append("binary")
 
-    ws = web.WebSocketResponse(protocols=protocols, max_msg_size=16 * 1024 * 1024, heartbeat=25.0)
+    # VNC's Tight/JPEG encodings already compress framebuffer updates. Avoid
+    # a second WebSocket deflate pass on Render's limited CPU. Raw updates can
+    # use more bandwidth; RFB's own negotiated compression remains enabled.
+    ws = web.WebSocketResponse(
+        protocols=protocols, max_msg_size=16 * 1024 * 1024,
+        heartbeat=25.0, compress=False,
+    )
     try:
         await ws.prepare(request)
     except Exception as exc:
@@ -855,7 +861,7 @@ async def handle_websockify(request: web.Request) -> web.WebSocketResponse:
         "stage": "close",
         "result": "normal",
         "closeCode": ws.close_code,
-        "closeReason": (ws.close_reason or "")[:80],
+        "closeReason": (getattr(ws, "close_reason", None) or "")[:80],
         **stats,
     })
     return ws

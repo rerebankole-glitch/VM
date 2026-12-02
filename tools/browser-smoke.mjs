@@ -19,6 +19,52 @@ const browser = await chromium.launch({
 });
 
 try {
+    // Upgrade a v1 cache with real binary records. The common stats path must
+    // only inspect index keys, not clone the cached ISO data into JavaScript.
+    const cachePage = await browser.newPage();
+    await cachePage.route(`${baseUrl}/cache-test`, route => route.fulfill({status:200, contentType:'text/html', body:'<!doctype html><title>Cache test</title>'}));
+    await cachePage.goto(`${baseUrl}/cache-test`);
+    const cacheCheck = await cachePage.evaluate(async () => {
+        const old = await new Promise((resolve, reject) => {
+            const request = indexedDB.open('antix-iso-cache-v1', 1);
+            request.onupgradeneeded = () => {
+                const store = request.result.createObjectStore('chunks', {keyPath: 'key'});
+                store.createIndex('byAt', 'at');
+            };
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => resolve(request.result);
+        });
+        const done = tx => new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+        let tx = old.transaction('chunks', 'readwrite');
+        tx.objectStore('chunks').put({key:'a', data:new Uint8Array(1024*1024), bytes:1024*1024, at:1});
+        tx.objectStore('chunks').put({key:'b', data:new Uint8Array(300), bytes:300, at:2});
+        await done(tx);
+        old.close();
+        const {IsoBlockCache} = await import('/app/storage.js');
+        const cache = new IsoBlockCache();
+        const db = await cache.open();
+        const original = IDBObjectStore.prototype.getAll;
+        IDBObjectStore.prototype.getAll = () => { throw new Error('stats cloned ISO data'); };
+        const stats = await cache.stats();
+        IDBObjectStore.prototype.getAll = original;
+        const entry = await cache.get('a');
+        await cache.put('c', new Uint8Array(23));
+        const afterPut = await cache.stats();
+        tx = db.transaction('chunks', 'readwrite');
+        tx.objectStore('chunks').put({key:'legacy', data:new Uint8Array(11), at:3});
+        await done(tx);
+        const legacy = await cache.stats();
+        await cache.clear();
+        const afterClear = await cache.stats();
+        db.close();
+        return {stats, entrySize:entry.length, afterPut, legacy, afterClear};
+    });
+    assert.deepEqual(cacheCheck, {
+        stats:{chunks:2, bytes:1048876}, entrySize:1048576,
+        afterPut:{chunks:3, bytes:1048899}, legacy:{chunks:4, bytes:1048910}, afterClear:{chunks:0, bytes:0},
+    });
+    await cachePage.close();
+
     const page = await browser.newPage({ viewport: { width: 1366, height: 820 } });
     const errors = [];
     page.on("pageerror", (err) => errors.push(err.message));

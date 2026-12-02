@@ -1,3 +1,15 @@
+# Build a pinned GitHub theme in a disposable stage; retain its GPL license.
+FROM debian:bookworm-slim AS fluent-theme
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init -q /tmp/fluent && cd /tmp/fluent \
+    && git -c credential.helper= fetch -q --depth 1 https://github.com/vinceliuice/Fluent-gtk-theme.git 7a49a464b0188c340101c52965c18190b1c694cf \
+    && git checkout -q --detach FETCH_HEAD \
+    && bash ./install.sh --dest /tmp/themes --color dark --size standard \
+    && test -s /tmp/themes/Fluent-Dark/gtk-3.0/gtk.css \
+    && test -s /tmp/themes/Fluent-Dark/gtk-2.0/gtkrc \
+    && test -s /tmp/themes/Fluent-Dark/COPYING
+
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -21,6 +33,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gir1.2-gtk-3.0 \
     lxterminal \
     pcmanfm \
+    lxappearance \
+    obconf \
+    gtk2-engines-murrine \
+    gtk2-engines-pixbuf \
+    fonts-inter \
     dillo \
     firefox-esr \
     htop \
@@ -53,6 +70,8 @@ RUN useradd -m -u 1000 -s /bin/bash demo \
     && chmod 0440 /etc/sudoers.d/demo \
     && mkdir -p /opt/novnc-gateway /opt/vm-web /home/demo/Desktop /home/demo/Workspace \
     && chown -R demo:demo /home/demo /opt/novnc-gateway /opt/vm-web
+
+COPY --from=fluent-theme /tmp/themes/Fluent-Dark /usr/share/themes/Fluent-Dark
 
 COPY --chown=demo:demo index.html /opt/vm-web/index.html
 COPY --chown=demo:demo app /opt/vm-web/app

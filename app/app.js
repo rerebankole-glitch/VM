@@ -1019,7 +1019,9 @@ function syncUiFromState() {
         dom.launchEyebrow.textContent = `${quota.name} · Remote desktop`;
         dom.launchTitle.textContent = "Cloud Linux Desktop";
         dom.launchArch.textContent = "x86_64";
-        dom.launchSummary.textContent = "This cloud session runs Debian with IceWM, not antiX. Choose Browser WASM to boot the actual antiX 26.1 Full image. Cloud Save preserves your workspace files, not a full machine snapshot.";
+        dom.launchSummary.textContent = isCs
+            ? "This cloud session runs Debian with IceWM, not antiX. Choose Browser WASM for the actual antiX image. Cloud Save preserves workspace files, not a full machine snapshot."
+            : "Render runs Debian with IceWM, not antiX. sudo and apt installs are blocked at runtime; appearance tools are preinstalled. Cloud Save preserves workspace files, not a full machine snapshot.";
         dom.specCpu.textContent = "Native x86_64";
         dom.specRam.textContent = "Host dependent";
         dom.specSsd.textContent = "Workspace vault";

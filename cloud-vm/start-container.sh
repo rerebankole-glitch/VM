@@ -157,6 +157,7 @@ submenu "System Tools" {
     prog "About This PC" help-about $HOME/bin/fusion-about
 }
 submenu "Settings" {
+    prog "Appearance (GTK)" preferences-desktop-theme lxappearance
     prog "Display Info (xrandr)" preferences-desktop-display lxterminal -e xrandr
     prog "Reload Wallpaper" preferences-desktop-wallpaper $HOME/bin/fusion-wallpaper
 }

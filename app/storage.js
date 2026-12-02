@@ -19,6 +19,7 @@ export const WRITE_OVERLAY_BYTES = 4096;            // 4 KB COW overlay for read
 export const ISO_CACHE_MAX_CHUNKS = 512;            // 512 MiB max persistent IndexedDB ISO cache
 
 const ISO_CACHE_DB = "antix-iso-cache-v1";
+const ISO_CACHE_VERSION = 2;
 const SPARSE_DISK_DB = "antix-virtual-ssd-v1";
 
 function idbRequest(request) {
@@ -61,13 +62,17 @@ export class IsoBlockCache {
         if (!this.dbPromise) {
             this.dbPromise = new Promise((resolve) => {
                 try {
-                    const req = this.indexedDB.open(ISO_CACHE_DB, 1);
+                    const req = this.indexedDB.open(ISO_CACHE_DB, ISO_CACHE_VERSION);
                     req.onupgradeneeded = () => {
                         const db = req.result;
+                        let store;
                         if (!db.objectStoreNames.contains("chunks")) {
-                            const store = db.createObjectStore("chunks", { keyPath: "key" });
+                            store = db.createObjectStore("chunks", { keyPath: "key" });
                             store.createIndex("byAt", "at");
+                        } else {
+                            store = req.transaction.objectStore("chunks");
                         }
+                        if (!store.indexNames.contains("byBytes")) store.createIndex("byBytes", "bytes");
                     };
                     req.onerror = () => resolve(null);
                     req.onblocked = () => resolve(null);
@@ -129,10 +134,28 @@ export class IsoBlockCache {
         const db = await this.open();
         if (!db) return { chunks: 0, bytes: 0 };
         try {
+            // Key-only index cursors avoid cloning every cached ISO block (up
+            // to hundreds of MiB) merely to display a storage badge.
+            const store = db.transaction("chunks", "readonly").objectStore("chunks");
+            const countPromise = idbRequest(store.count());
+            const summaryPromise = new Promise((resolve, reject) => {
+                let bytes = 0;
+                let indexed = 0;
+                const req = store.index("byBytes").openKeyCursor();
+                req.onerror = () => reject(req.error || new Error("Cache index read failed."));
+                req.onsuccess = () => {
+                    const cursor = req.result;
+                    if (!cursor) return resolve({ bytes, indexed });
+                    bytes += cursor.key;
+                    indexed++;
+                    cursor.continue();
+                };
+            });
+            const [chunks, summary] = await Promise.all([countPromise, summaryPromise]);
+            if (summary.indexed === chunks) return { chunks, bytes: summary.bytes };
+            // Older databases may have records without the bytes field.
             const records = await idbRequest(db.transaction("chunks", "readonly").objectStore("chunks").getAll());
-            let bytes = 0;
-            for (const item of records || []) bytes += item.bytes || item.data?.byteLength || 0;
-            return { chunks: records?.length || 0, bytes };
+            return { chunks: records.length, bytes: records.reduce((sum, item) => sum + (item.bytes ?? item.data?.byteLength ?? 0), 0) };
         } catch {
             return { chunks: 0, bytes: 0 };
         }

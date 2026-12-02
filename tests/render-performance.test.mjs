@@ -55,3 +55,12 @@ test('Render Firefox defaults are reversible and startup benchmark is opt-in', (
     assert.ok(server.indexOf('os.environ.get("GPU_BENCHMARK")') < server.indexOf('["glxgears", "-geometry"'));
     assert.match(readFileSync('Dockerfile', 'utf8'), /COPY cloud-vm\/firefox\/policies\.json \/usr\/lib\/firefox-esr\/distribution\/policies\.json/);
 });
+
+test('VNC WebSocket skips the extra compression layer without altering RFB encodings', () => {
+    const server = readFileSync('cloud-vm/server.py', 'utf8');
+    const handler = server.slice(server.indexOf('async def handle_websockify('), server.indexOf('async def handle_static('));
+    assert.match(handler, /web\.WebSocketResponse\([\s\S]*?compress=False/);
+    assert.match(handler, /writer\.write\(msg\.data\)/);
+    assert.match(handler, /ws\.send_bytes\(chunk\)/);
+    assert.match(handler, /getattr\(ws, "close_reason", None\)/);
+});

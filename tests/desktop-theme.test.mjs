@@ -75,3 +75,20 @@ test('Start menu lists real visible applications and launches without a shell', 
     const result = execFileSync('python3', ['tests/start-menu-logic.py'], { encoding: 'utf8' });
     assert.match(result, /Start menu logic passed/);
 });
+
+test('cloud images bake in GTK appearance tools and a pinned GitHub theme', () => {
+    for (const path of ['Dockerfile', '.devcontainer/Dockerfile']) {
+        const docker = readFileSync(path, 'utf8');
+        for (const pkg of ['lxappearance', 'obconf', 'gtk2-engines-murrine', 'gtk2-engines-pixbuf', 'fonts-inter']) {
+            assert.match(docker, new RegExp(`\\b${pkg}\\b`), `${path} must install ${pkg}`);
+        }
+        assert.match(docker, /https:\/\/github\.com\/vinceliuice\/Fluent-gtk-theme\.git 7a49a464b0188c340101c52965c18190b1c694cf/);
+        assert.match(docker, /test -s \/tmp\/themes\/Fluent-Dark\/gtk-3\.0\/gtk\.css/);
+        assert.match(docker, /test -s \/tmp\/themes\/Fluent-Dark\/COPYING/);
+        assert.match(docker, /COPY --from=fluent-theme \/tmp\/themes\/Fluent-Dark \/usr\/share\/themes\/Fluent-Dark/);
+    }
+    const start = readFileSync('cloud-vm/start-container.sh', 'utf8');
+    assert.match(start, /Appearance \(GTK\).*lxappearance/);
+    const app = readFileSync('app/app.js', 'utf8');
+    assert.match(app, /sudo and apt installs are blocked at runtime/);
+});

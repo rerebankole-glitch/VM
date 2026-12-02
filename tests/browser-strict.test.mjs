@@ -192,6 +192,7 @@ function makeInMemoryIndexedDB() {
                     createObjectStore(s, opts = {}) {
                         const storeData = new Map();
                         const storeObj = {
+                            indexNames: { contains() { return false; } },
                             createIndex() { return {}; },
                         };
                         dbEntry.stores.set(s, { keyPath: opts.keyPath || null, data: storeData });
