@@ -122,7 +122,19 @@ jobs:
                   fi
                   exit "$result"
             - name: Test without disabling browser sandbox
-              run: docker run --rm --security-opt no-new-privileges --memory=512m --cpus=0.1 helium-probe
+              run: |
+                  set +e
+                  docker run --rm --security-opt no-new-privileges --memory=512m --cpus=0.1 helium-probe > "$RUNNER_TEMP/helium-run.log" 2>&1
+                  result=$?
+                  cat "$RUNNER_TEMP/helium-run.log"
+                  if [ "$result" -ne 0 ]; then
+                      details=$(tail -c 3500 "$RUNNER_TEMP/helium-run.log")
+                      details="${details//'%'/'%25'}"
+                      details="${details//$'\r'/'%0D'}"
+                      details="${details//$'\n'/'%0A'}"
+                      echo "::error title=Helium sandbox probe failed::$details"
+                  fi
+                  exit "$result"
 
     build:
         name: Build site
