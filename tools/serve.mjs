@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /**
- * Dependency-free static host + optional, diskless, named-image relay.
- * node tools/serve.mjs [--port 8080] [--host 0.0.0.0] [--mint-url https://host/image.iso]
- * GitHub Pages still works as a static-only deployment; it has no relay.
+ * Dependency-free static host + diskless antiX Linux byte-range relay.
+ * Usage: node tools/serve.mjs [--port 8080] [--host 0.0.0.0] [--iso-url https://mirror/antiX.iso]
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -13,16 +12,25 @@ import { createImageRelay } from "./image-relay.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIME = {
-    ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-    ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-    ".json": "application/json; charset=utf-8", ".md": "text/markdown; charset=utf-8",
-    ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
-    ".jpg": "image/jpeg", ".ico": "image/x-icon", ".wasm": "application/wasm",
-    ".iso": "application/octet-stream", ".img": "application/octet-stream",
-    ".bin": "application/octet-stream", ".zst": "application/octet-stream",
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".ico": "image/x-icon",
+    ".wasm": "application/wasm",
+    ".iso": "application/octet-stream",
+    ".img": "application/octet-stream",
+    ".bin": "application/octet-stream",
 };
 const HEADERS = {
-    "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Range, X-Accept-Encoding",
     "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
     "X-Content-Type-Options": "nosniff",
@@ -47,7 +55,6 @@ export function createVmServer({ root = ROOT, relayOptions } = {}) {
         let decoded;
         try { decoded = decodeURIComponent(url.pathname); }
         catch { return send(req, res, 400, {}, "Bad path"); }
-        // Don't serve git credentials, dotfiles, test caches, or dependencies.
         if (decoded.includes("\0") || decoded.split(/[\\/]/).some((part) => part.startsWith(".") || part === "node_modules")) {
             return send(req, res, 403, {}, "Forbidden");
         }
@@ -71,8 +78,10 @@ export function createVmServer({ root = ROOT, relayOptions } = {}) {
                 || (!match[1] && Number(match[2]) <= 0)) return send(req, res, 416, { "Content-Range": `bytes */${size}` });
             end = Math.min(end, size - 1);
             return send(req, res, 206, {
-                "Content-Type": type, "Content-Length": end - start + 1,
-                "Content-Range": `bytes ${start}-${end}/${size}`, "Accept-Ranges": "bytes",
+                "Content-Type": type,
+                "Content-Length": end - start + 1,
+                "Content-Range": `bytes ${start}-${end}/${size}`,
+                "Accept-Ranges": "bytes",
             }, req.method === "HEAD" ? undefined : fs.createReadStream(target, { start, end }));
         }
         send(req, res, 200, { "Content-Type": type, "Content-Length": size, "Accept-Ranges": "bytes" },
@@ -96,14 +105,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     };
     const port = Number(arg("port", process.env.PORT || 8080));
     const host = arg("host", "0.0.0.0");
-    const mintUrl = arg("mint-url", process.env.MINT_ISO_URL);
-    const server = createVmServer({ relayOptions: mintUrl ? { mintUrls: [mintUrl] } : undefined });
-    server.on("error", (error) => { console.error(`Could not listen on ${host}:${port} — ${error.message}`); process.exit(1); });
+    const isoUrl = arg("iso-url", process.env.ANTIX_ISO_URL);
+    const server = createVmServer({ relayOptions: isoUrl ? { isoUrl } : undefined });
+    server.on("error", (error) => {
+        console.error(`Could not listen on ${host}:${port} — ${error.message}`);
+        process.exit(1);
+    });
     server.listen(port, host, () => {
-        console.log("WebVM");
+        console.log("antiX WebVM");
         console.log(`  local:   http://localhost:${port}/`);
         console.log(`  serving: ${ROOT}`);
-        console.log("  Mint:    diskless byte-range relay (requires access to the configured mirror)");
+        console.log("  relay:   /api/images/<edition>.iso (diskless antiX byte-range relay)");
     });
-    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.close(() => process.exit(0)));
+    for (const signal of ["SIGINT", "SIGTERM"]) {
+        process.on(signal, () => server.close(() => process.exit(0)));
+    }
 }

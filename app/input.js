@@ -11,13 +11,19 @@ export class ScreenInput {
             target.addEventListener(type, callback, options);
             this.listeners.push(() => target.removeEventListener(type, callback, options));
         };
-        on(viewport, "pointerdown", () => this.capture());
+        // Console toolbar controls are host UI even though they live inside
+        // the fullscreen viewport. Never capture their pointer or keyboard.
+        const isConsoleControl = (target) => Boolean((target?.closest?.(".console-controls") || target?.closest?.(".paste-dialog")));
+        on(viewport, "pointerdown", (event) => {
+            if (isConsoleControl(event.target)) this.release();
+            else this.capture();
+        });
         on(viewport, "focus", () => this.capture());
         on(document, "pointerdown", (event) => {
-            if (!viewport.contains(event.target)) this.release();
+            if (!viewport.contains(event.target) || isConsoleControl(event.target)) this.release();
         }, true);
         on(document, "focusin", (event) => {
-            if (!viewport.contains(event.target)) this.release();
+            if (!viewport.contains(event.target) || isConsoleControl(event.target)) this.release();
         });
         on(window, "blur", () => this.release());
         on(document, "visibilitychange", () => { if (document.hidden) this.release(); });

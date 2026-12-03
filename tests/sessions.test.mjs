@@ -1,95 +1,129 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getEntry } from "../app/catalog.js";
-import { bundledSource } from "../app/sources.js";
-import { SessionStore, SESSION_LIMIT_BYTES, canRememberSession, sessionMetadata, validateSession } from "../app/sessions.js";
+import {
+    MAX_STORED_BYTES,
+    SessionStore,
+    autoSaveIdFor,
+    compressSnapshotBuffer,
+    decompressSnapshotBuffer,
+} from "../app/sessions.js";
 
-const machine = {
-    memoryMB: 32, vgaMB: 4, bootOrder: "auto", nicType: "ne2k", netBackend: "none",
-    customRelayUrl: "", acpi: false, sound: false, disableJit: false, instantBoot: true, diskMode: "auto",
-};
-const active = () => ({ osId: "kolibrios", machine: { ...machine }, source: bundledSource(getEntry("kolibrios")), diskMode: "none" });
-const metadata = () => sessionMetadata(active(), "0.5.471", 32, 1_800_000_000_000);
+function createFakeIdb() {
+    const stores = new Map();
+    return {
+        open() {
+            const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+            queueMicrotask(() => {
+                const isNew = stores.size === 0;
+                const db = {
+                    objectStoreNames: { contains: (n) => stores.has(n) },
+                    createObjectStore(n, opts = {}) {
+                        stores.set(n, { keyPath: opts.keyPath, map: new Map() });
+                        return { createIndex() {} };
+                    },
+                    transaction() {
+                        const tx = { oncomplete: null, onabort: null, onerror: null };
+                        let ops = 0;
+                        queueMicrotask(() => { if (ops === 0) tx.oncomplete?.(); });
+                        const run = (fn) => {
+                            ops++;
+                            const r = { result: undefined, onsuccess: null, onerror: null };
+                            queueMicrotask(() => {
+                                r.result = fn();
+                                r.onsuccess?.();
+                                if (--ops === 0) queueMicrotask(() => tx.oncomplete?.());
+                            });
+                            return r;
+                        };
+                        return Object.assign(tx, {
+                            objectStore(name) {
+                                const st = stores.get(name);
+                                return {
+                                    get: (k) => run(() => st.map.get(k)),
+                                    getAll: () => run(() => [...st.map.values()]),
+                                    put: (v) => run(() => st.map.set(v[st.keyPath], v)),
+                                    delete: (k) => run(() => st.map.delete(k)),
+                                    clear: () => run(() => st.map.clear()),
+                                };
+                            },
+                        });
+                    },
+                    close() {},
+                };
+                req.result = db;
+                if (isNew) req.onupgradeneeded?.();
+                req.onsuccess?.();
+            });
+            return req;
+        },
+    };
+}
 
-test("session metadata contains enough exact configuration to reopen a built-in machine", () => {
-    const original = active();
-    const saved = sessionMetadata(original, "0.5.471", 32);
-    assert.equal(validateSession(saved, "0.5.471"), saved);
-    assert.equal(saved.osId, original.osId);
-    assert.deepEqual(saved.machine, original.machine);
-    original.machine.memoryMB = 512;
-    assert.equal(saved.machine.memoryMB, 32, "metadata must not follow later form changes");
-    assert.equal(Object.hasOwn(saved.source, "file"), false);
-});
-
-test("only automatically reopenable sources without an extra disk can be remembered", () => {
-    assert.equal(canRememberSession(active()), true);
-    assert.equal(canRememberSession(null), false);
-    const withDisk = { ...active(), diskMode: "new" };
-    assert.equal(canRememberSession(withDisk), false);
-    const withFile = { ...active(), source: { kind: "file", file: {}, sizeBytes: 2000 } };
-    assert.equal(canRememberSession(withFile), false);
-    assert.throws(() => sessionMetadata(withFile, "0.5.471", 32), /local ISO|Download state/);
-    const withUrl = { ...active(), source: { kind: "url", url: "https://example.org/image.iso", sizeBytes: 2000, acceptRanges: true } };
-    assert.equal(canRememberSession(withUrl), true);
-    withUrl.source.acceptRanges = false;
-    assert.equal(canRememberSession(withUrl), false);
-});
-
-test("bad versions, sizes and dates are rejected before boot", () => {
-    for (const values of [
-        { version: 2 }, { coreVersion: "0.0.1" }, { osId: "made-up-os" },
-        { bytes: 0 }, { bytes: -1 }, { bytes: SESSION_LIMIT_BYTES + 1 }, { createdAt: NaN },
-    ]) assert.throws(() => validateSession({ ...metadata(), ...values }, "0.5.471"));
-    assert.throws(() => validateSession(null, "0.5.471"));
-});
-
-test("invalid RAM, video, devices and machine flags cannot enter a resumed VM", () => {
-    for (const values of [
-        { memoryMB: 99999 }, { vgaMB: 99999 }, { bootOrder: "magic" }, { netBackend: "magic" },
-        { nicType: "magic" }, { sound: "true" }, { customRelayUrl: null },
-    ]) assert.throws(() => validateSession({ ...metadata(), machine: { ...machine, ...values } }, "0.5.471"), /machine settings/);
-});
-
-test("bundled image URLs and sizes must still match the catalogue", () => {
-    const saved = metadata();
-    assert.throws(() => validateSession({ ...saved, source: { ...saved.source, url: "https://example.org/replacement.iso" } }, "0.5.471"), /changed/);
-    assert.throws(() => validateSession({ ...saved, source: { ...saved.source, sizeBytes: 10 } }, "0.5.471"), /changed/);
-    assert.throws(() => validateSession({ ...saved, source: { ...saved.source, device: "cdrom" } }, "0.5.471"), /image configuration/);
-});
-
-test("streamed session sources must use HTTP(S), a verified size and the same device", () => {
-    const source = { kind: "url", label: "Mint legacy", url: "https://example.org/mint.iso", device: "cdrom", acceptRanges: true, sizeBytes: 2_000_000_000 };
-    const saved = { ...metadata(), osId: "mint-19.3-xfce-32", source };
-    assert.equal(validateSession(saved, "0.5.471"), saved);
-    for (const url of ["javascript:alert(1)", "file:///private.iso", "https://private:secret@example.org/image.iso", "http://"]) {
-        assert.throws(() => validateSession({ ...saved, source: { ...source, url } }, "0.5.471"), /URL/);
-    }
-    assert.throws(() => validateSession({ ...saved, source: { ...source, sizeBytes: 0 } }, "0.5.471"), /cannot be reopened/);
-});
-
-test("storage-disabled browsers can run but cannot save/read a local session", async () => {
-    const store = new SessionStore({ indexedDB: null, storage: null });
+test("SessionStore handles missing IndexedDB gracefully", async () => {
+    const store = new SessionStore({ indexedDB: null });
     assert.equal(store.supported, false);
-    await assert.rejects(store.summary(), /unavailable/);
-    await assert.rejects(store.read(), /unavailable/);
-    await assert.rejects(store.clear(), /unavailable/);
+    assert.deepEqual(await store.list(), []);
+    assert.equal(await store.latestForProfile("antix-23.2-386-base"), null);
+    await assert.rejects(() => store.open(), /IndexedDB is unavailable/);
 });
 
-test("size and quota guards run before opening or writing a browser database", async () => {
+test("SessionStore rejects empty and oversized state buffers before touching IndexedDB", async () => {
     let opened = false;
     const store = new SessionStore({
         indexedDB: { open() { opened = true; throw new Error("should not open"); } },
-        storage: { async estimate() { return { quota: 100, usage: 99 }; } },
     });
-    await assert.rejects(store.save({ bytes: 0 }, new ArrayBuffer(0)), /limit/);
-    await assert.rejects(store.save({ bytes: SESSION_LIMIT_BYTES + 1 }, new ArrayBuffer(32)), /limit/);
-    await assert.rejects(store.save({ bytes: 32 }, new ArrayBuffer(32)), /Not enough free/);
+    await assert.rejects(
+        () => store.save({ name: "empty", config: {}, stateBuffer: new ArrayBuffer(0) }),
+        /empty/,
+    );
+    await assert.rejects(
+        () => store.save({ name: "huge", config: {}, stateBuffer: { byteLength: MAX_STORED_BYTES + 1 } }),
+        /empty|limit/,
+    );
     assert.equal(opened, false);
 });
 
+test("SessionStore compresses VM states with gzip and overwrites deterministic auto-save slots", async () => {
+    const store = new SessionStore({ indexedDB: createFakeIdb() });
+    const rawBytes = new Uint8Array(64 * 1024);
+    for (let i = 0; i < rawBytes.length; i++) {
+        rawBytes[i] = (i & 31) + 65; // Highly compressible VM RAM page pattern
+    }
 
-test("filesystem guests cannot accidentally opt into unsupported local persistence", () => {
-    assert.equal(canRememberSession({ diskMode: "none", source: { kind: "filesystem" } }), false);
-    assert.throws(() => validateSession({ osId: "alpine-browser", source: { kind: "bundled" } }, "0.5.471"), /does not yet support/);
+    const packed = await compressSnapshotBuffer(rawBytes.buffer);
+    assert.equal(packed.encoding, "gzip");
+    assert.ok(packed.buffer.byteLength < rawBytes.byteLength / 4, "expected >4x gzip compression on RAM pages");
+    const unpacked = await decompressSnapshotBuffer(packed.buffer, packed.encoding);
+    assert.deepEqual(new Uint8Array(unpacked), rawBytes);
+
+    // Save deterministic auto-save twice -> overwrites single slot instead of duplicating
+    const m1 = await store.save({
+        isAutoSave: true,
+        profileId: "antix-23.2-386-base",
+        profileName: "antiX 23.2 Base Desktop",
+        config: { memoryMB: 2048, vgaMB: 64 },
+        stateBuffer: rawBytes.buffer,
+    });
+    assert.equal(m1.id, autoSaveIdFor("antix-23.2-386-base"));
+    assert.equal(m1.isAutoSave, true);
+    assert.equal(m1.encoding, "gzip");
+    assert.equal(m1.rawSizeBytes, rawBytes.byteLength);
+
+    rawBytes[0] = 0x7a;
+    await store.save({
+        isAutoSave: true,
+        profileId: "antix-23.2-386-base",
+        profileName: "antiX 23.2 Base Desktop",
+        config: { memoryMB: 3072, vgaMB: 128 },
+        stateBuffer: rawBytes.buffer,
+    });
+
+    const all = await store.list();
+    assert.equal(all.length, 1, "auto-save overwrites deterministic per-edition slot");
+    const latest = await store.latestForProfile("antix-23.2-386-base");
+    assert.equal(latest.config.memoryMB, 3072);
+
+    const loaded = await store.load(latest.id);
+    assert.equal(new Uint8Array(loaded.buffer)[0], 0x7a);
+    assert.equal(loaded.buffer.byteLength, rawBytes.byteLength);
 });

@@ -1,0 +1,26 @@
+{
+  "name": "antiX 16 GB Native noVNC Cloud VM",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "."
+  },
+  "overrideCommand": false,
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "16gb",
+    "storage": "32gb"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "postCreateCommand": "chmod +x cloud-vm/*.sh",
+  "postStartCommand": "setsid bash cloud-vm/start-codespace.sh </dev/null >/tmp/novnc-poststart.log 2>&1 &",
+  "forwardPorts": [7860],
+  "portsAttributes": {
+    "7860": {
+      "label": "antiX noVNC VM Website",
+      "onAutoForward": "openBrowser",
+      "visibility": "public"
+    }
+  }
+}

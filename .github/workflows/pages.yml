@@ -63,6 +63,80 @@ jobs:
                   fi
                   exit "$result"
 
+    desktop-visual:
+        name: GTK desktop smoke
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - name: Install isolated desktop test dependencies
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils icewm tint2 xdotool python3-gi python3-aiohttp gir1.2-gtk-3.0 librsvg2-common imagemagick pcmanfm lxterminal lxappearance
+            - name: Check desktop popups at two display sizes
+              run: |
+                  set +e
+                  for screen in 1152x768x24 800x600x24; do
+                      xvfb-run -a -s "-screen 0 $screen" /usr/bin/python3 tests/desktop-gtk-smoke.py > "$RUNNER_TEMP/desktop-smoke.log" 2>&1
+                      result=$?
+                      cat "$RUNNER_TEMP/desktop-smoke.log"
+                      if [ "$result" -ne 0 ]; then
+                          details=$(tail -c 3500 "$RUNNER_TEMP/desktop-smoke.log")
+                          details="${details//'%'/'%25'}"
+                          details="${details//$'\r'/'%0D'}"
+                          details="${details//$'\n'/'%0A'}"
+                          echo "::error title=GTK desktop smoke failure::$details"
+                          exit "$result"
+                      fi
+                  done
+            - name: Check cloud restore safety
+              run: |
+                  /usr/bin/python3 tests/cloud-restore-integration.py
+                  /usr/bin/python3 tests/cloud-auth-integration.py
+                  /usr/bin/python3 tests/cloud-startup-integration.py
+            - name: Save desktop screenshots
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: desktop-gtk-screenshots
+                  path: /tmp/desktop-gtk-test/*.png
+                  if-no-files-found: warn
+
+    helium-compatibility:
+        name: Helium sandbox compatibility probe
+        if: github.event_name == 'workflow_dispatch'
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+            - name: Build isolated Helium test image
+              run: |
+                  set +e
+                  docker build --progress=plain -f tests/helium-probe/Dockerfile -t helium-probe tests/helium-probe > "$RUNNER_TEMP/helium-build.log" 2>&1
+                  result=$?
+                  cat "$RUNNER_TEMP/helium-build.log"
+                  if [ "$result" -ne 0 ]; then
+                      details=$(tail -c 3500 "$RUNNER_TEMP/helium-build.log")
+                      details="${details//'%'/'%25'}"
+                      details="${details//$'\r'/'%0D'}"
+                      details="${details//$'\n'/'%0A'}"
+                      echo "::error title=Helium image build failed::$details"
+                  fi
+                  exit "$result"
+            - name: Test without disabling browser sandbox
+              run: |
+                  set +e
+                  docker run --rm --security-opt no-new-privileges --memory=512m --cpus=0.1 helium-probe > "$RUNNER_TEMP/helium-run.log" 2>&1
+                  result=$?
+                  cat "$RUNNER_TEMP/helium-run.log"
+                  if [ "$result" -ne 0 ]; then
+                      details=$(tail -c 3500 "$RUNNER_TEMP/helium-run.log")
+                      details="${details//'%'/'%25'}"
+                      details="${details//$'\r'/'%0D'}"
+                      details="${details//$'\n'/'%0A'}"
+                      echo "::error title=Helium sandbox probe failed::$details"
+                  fi
+                  exit "$result"
+
     build:
         name: Build site
         needs: test

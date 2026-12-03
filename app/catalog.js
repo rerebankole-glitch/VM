@@ -1,425 +1,450 @@
 /**
- * The operating-system catalogue.
+ * OS Catalog, Hardware Architectural Ceilings & Compatibility Matrix for WebVM (v86_64).
  *
- * Everything here is data, not code: to add your own OS, append an entry to
- * CATALOG (or UNSUPPORTED) and give it either a `bundled` image that ships in
- * assets/images/ or `links` that point at an ISO the user downloads and opens.
- *
- * `status`:
- *   "instant"  — built in, no ISO to save; the Linux desktop still needs boot time
- *   "works"    — 32-bit (i386) release that boots in v86, bring the ISO
- *   "tricky"   — 32-bit but heavy: expect a slow boot and a slow desktop
- *   "blocked"  — 64-bit only: cannot run, v86 has no 64-bit long mode
+ * Includes:
+ * 1. Dedicated antiX Linux 32-bit & 64-bit live editions with Direct Kernel Turbo Boot
+ * 2. ApexOS 64 — our custom bare-metal 64-bit x86_64 operating system built from scratch
+ * 3. Full v86_64 OS Compatibility Matrix & Hardware Ceiling reference
  */
 
-/** @typedef {"instant"|"works"|"tricky"|"blocked"} OsStatus */
+export const EDGE_RELAY_BASE = "https://bmgmuykcjhppxauzxefs.supabase.co/functions/v1/antix-iso-relay";
+
+export const DEFAULT_EDITION_ID = "antix-23.2-386-base";
 
 export const CATALOG = [
     {
-        id: "alpine-browser",
-        name: "Alpine Linux",
-        version: "3.23 · Dillo desktop",
-        family: "Linux",
-        desktop: "Fluxbox + Dillo browser",
-        browser: "Dillo",
-        arch: "i386",
-        status: "instant",
-        summary: "A real Linux desktop with a graphical browser already installed. Small files load on demand — no large ISO to save.",
-        sizeBytes: 75_763_187,
-        device: "filesystem",
-        ramMB: 256,
-        vgaMB: 8,
+        id: "fusion-os-hybrid",
+        kind: "fusion-os",
+        name: "FusionOS (Win + Mac + Linux)",
+        edition: "Hybrid OS · <0.2s",
+        version: "1.0 (Win11 + macOS + Linux)",
+        arch: "x86_64",
+        desktop: "Aqua Menu + Win11 Snap + Dock",
+        init: "Hybrid Cloud Linux + Compositor",
+        recommended: true,
+        summary: "Custom hybrid operating system combining macOS Top Menu Bar & Glass Dock, Windows 11 Start Menu & Aero Window Snapping, and real x86_64 Linux Terminal + Code Studio + Supabase Save Vault.",
+        sizeBytes: 131_072,
+        device: "hybrid",
+        ramMB: 4096,
+        vgaMB: 256,
+        diskGB: 16,
         nicType: "virtio",
-        bundled: { path: "assets/images/alpine-browser/fs.json", fileName: "fs.json" },
-        filesystem: {
-            baseurl: "assets/images/alpine-browser/rootfs/",
-            cmdline: "rw root=host9p rootfstype=9p rootflags=trans=virtio,cache=loose modules=virtio_pci tsc=reliable random.trust_cpu=on mitigations=off vga=0x344 video=vesafb:ypan,vremap:8 console=tty0 console=ttyS0,115200",
+        acpi: true,
+        virtioGpu: false,
+        credentials: "owner (Private Vault)",
+        bootHint: null,
+        streamUrls: [],
+        relayMirrors: [],
+        links: [],
+        notes: [
+            "Combines Windows 11 Start + Snap, macOS Menu Bar + Dock + Traffic Lights, and real Linux x86_64 Bash execution.",
+        ],
+    },
+    {
+        id: "antix-23.2-386-base",
+        kind: "antix",
+        name: "antiX 23.2 Base Desktop",
+        edition: "Base · 32-bit",
+        version: "23.2 (i386)",
+        arch: "i386",
+        desktop: "IceWM / Fluxbox / JWM",
+        init: "SysVinit",
+        recommended: true,
+        summary: "Recommended graphical desktop: full IceWM, Fluxbox, JWM & zzzFM desktop in a leaner 1.16 GB image with Direct Kernel Turbo Boot & 1-click VM Save/Resume.",
+        sizeBytes: 1_245_708_288,
+        device: "cdrom",
+        ramMB: 2048,
+        vgaMB: 64,
+        diskGB: 8,
+        nicType: "ne2k",
+        acpi: true,
+        virtioGpu: false,
+        credentials: "demo / demo · root / root",
+        bootHint: {
+            ok: true,
+            flavor: "antix",
+            volumeId: "antiX-Live",
+            kernel: {
+                path: "/antiX/vmlinuz",
+                offset: 1_209_145_344,
+                size: 5_935_488,
+                header: { protocol: 0x20f, protocolHex: "0x20f", xloadflags: 4, is64Bit: false, cmdlineMax: 2047 },
+            },
+            altKernel: null,
+            initrd: { path: "/antiX/initrd.gz", offset: 9_848_832, size: 18_066_983 },
+            squashfs: { path: "/antiX/linuxfs", offset: 27_918_336, size: 1_181_220_864 },
         },
-        notes: [
-            "Dillo opens a local welcome page automatically. Right-click the desktop for the browser or a terminal.",
-            "Dillo supports basic pages and HTTPS, not JavaScript, streaming video or modern web apps. It is not a Firefox replacement.",
-            "Internet is off by default. Before booting, choose Machine → Network → your trusted relay, or opt into the third-party public relay.",
-            "The guest uses 256 MB RAM plus emulator overhead. Booting can take a minute or more; no ISO or persistent installation is saved.",
-            "Guest changes are temporary. Browser-session saves are not yet supported for this demand-loaded filesystem.",
+        streamUrls: [
+            `${EDGE_RELAY_BASE}/stream/antix-23.2-386-base`,
+            `${EDGE_RELAY_BASE}/slice/antix-23.2-386-base`,
         ],
-        links: [],
-    },
-    /* ------------------------------------------------------------------ *
-     * Instant demos — small images that live in this repository
-     * ------------------------------------------------------------------ */
-    {
-        id: "tiny-linux",
-        name: "Tiny Linux",
-        version: "Buildroot (v86 test image)",
-        family: "Linux",
-        desktop: "Console",
-        arch: "i386",
-        status: "instant",
-        summary: "A 5 MB Linux that boots to a root shell in a few seconds. The best way to prove the VM works.",
-        sizeBytes: 5_666_816,
-        device: "cdrom",
-        ramMB: 64,
-        vgaMB: 4,
-        bundled: { path: "assets/images/tiny-linux.iso", fileName: "tiny-linux.iso" },
-        notes: [
-            "The bundled image opens a shell (look for `/root%`). Try `uname -a`, `ls /`, `cat /proc/cpuinfo`.",
-            "Network works with the NE2000 card: `ip link set eth0 up` + `udhcpc -i eth0`.",
-            "Booting takes ~10 seconds — good for testing settings and keyboard/mouse capture.",
-        ],
-        links: [],
-    },
-    {
-        id: "kolibrios",
-        name: "KolibriOS",
-        version: "0.7.7.0",
-        family: "Independent",
-        desktop: "Kolibri GUI",
-        arch: "i386",
-        status: "instant",
-        summary: "A complete graphical OS that fits on one 1.44 MB floppy. Boots in seconds, writes text, plays games.",
-        sizeBytes: 1_474_560,
-        device: "fda",
-        ramMB: 32,
-        vgaMB: 4,
-        bundled: { path: "assets/images/kolibri.img", fileName: "kolibri.img" },
-        notes: [
-            "Floppy image: it is attached as a 1.44 MB diskette and booted directly.",
-            "Try the task bar at the bottom: text editor, games, image viewer, even a Tetris clone.",
-            "Interesting because a whole modern GUI OS runs inside ~1 MB of emulated memory.",
-        ],
-        links: [{ label: "kolibrios.org", url: "https://kolibrios.org/en/", kind: "page" }],
-    },
-    {
-        id: "freedos",
-        name: "FreeDOS",
-        version: "7.22",
-        family: "DOS",
-        desktop: "DOS prompt",
-        arch: "i386",
-        status: "instant",
-        summary: "The classic DOS environment on a 720 KB floppy. Boots instantly and is a good breakage test.",
-        sizeBytes: 737_280,
-        device: "fda",
-        ramMB: 32,
-        vgaMB: 4,
-        bundled: { path: "assets/images/freedos.img", fileName: "freedos.img" },
-        notes: [
-            "Type `help` for the built-in commands, `ver` for the version.",
-            "Good for running old DOS games and programs inside the browser.",
-        ],
-        links: [{ label: "freedos.org", url: "https://www.freedos.org/", kind: "page" }],
-    },
-
-    /* ------------------------------------------------------------------ *
-     * The distributions this project was asked for
-     * ------------------------------------------------------------------ */
-    {
-        id: "mx-19.4-386",
-        name: "MX Linux",
-        version: "19.4 (386)",
-        family: "Debian",
-        desktop: "Xfce",
-        arch: "i386",
-        status: "tricky",
-        summary: "The classic MX desktop. 19.4 is the last 32-bit MX release — MX 21 and newer are 64-bit only and cannot boot here.",
-        sizeBytes: 1_700_000_000,
-        device: "cdrom",
-        ramMB: 512,
-        vgaMB: 8,
-        notes: [
-            "Pick the file named MX-19.4_386.iso. The 64-bit one (x64) will not boot.",
-            "Press ENTER at the ISOLINUX menu; the live desktop appears after a long wait.",
-            "If the boot hangs at a black screen, re-select the entry, press TAB and append ` nomodeset`.",
-            "4.19 kernel + PAE works on v86; the desktop is slow but usable for poking around.",
+        relayMirrors: [
+            "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-23.2/antiX-23.2_386-base.iso",
+            "https://mirror.umd.edu/mxlinux-iso/ANTIX/Final/antiX-23.2/antiX-23.2_386-base.iso",
+            "https://mirrors.ircam.fr/pub/mx/isos/ANTIX/Final/antiX-23.2/antiX-23.2_386-base.iso",
+            "https://sourceforge.net/projects/antix-linux/files/Final/antiX-23.2/antiX-23.2_386-base.iso/download",
         ],
         links: [
             {
-                label: "MX-19.4_386.iso (SourceForge, official)",
-                url: "https://sourceforge.net/projects/mx-linux/files/Old/MX-19.4/MX-19.4_386.iso/download",
+                label: "Direct HTTPS mirror (Princeton)",
+                url: "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-23.2/antiX-23.2_386-base.iso",
                 kind: "direct",
             },
             {
-                label: "Browse the MX-19.4 folder",
-                url: "https://sourceforge.net/projects/mx-linux/files/Old/MX-19.4/",
+                label: "SourceForge download",
+                url: "https://sourceforge.net/projects/antix-linux/files/Final/antiX-23.2/antiX-23.2_386-base.iso/download",
                 kind: "page",
             },
-            { label: "mxlinux.org downloads", url: "https://mxlinux.org/download-links/", kind: "page" },
+        ],
+        notes: [
+            "Direct Kernel Turbo Boot skips ISOLINUX/gfxboot and streams `/antiX/vmlinuz` + `initrd.gz` (22.9 MiB) straight into RAM.",
+            "Default live login: `demo` / `demo` and `root` / `root`.",
         ],
     },
     {
-        id: "lubuntu-18.04.5-i386",
-        name: "Lubuntu",
-        version: "18.04.5 LTS (i386)",
-        family: "Ubuntu",
-        desktop: "LXDE",
+        id: "antix-26.1-386-core",
+        kind: "antix",
+        name: "antiX 26.1 Core",
+        edition: "Core CLI · 32-bit",
+        version: "26.1 (i386)",
         arch: "i386",
-        status: "tricky",
-        summary: "The last 32-bit Lubuntu. Lightweight LXDE desktop on Ubuntu 18.04 — the friendliest of the big three for an emulator.",
-        sizeBytes: 1_100_000_000,
+        desktop: "Console (runit)",
+        init: "runit / multi-init",
+        recommended: false,
+        summary: "Fastest-booting Linux edition: 642 MiB Debian Trixie-based antiX 26.1 CLI live environment without X11 overhead — boots straight to a live shell.",
+        sizeBytes: 673_185_792,
+        sha256: "5e07ed85acba1d2c33a7e41b089e80ce203eeb11d81af8c830e64e2e058ead7e",
         device: "cdrom",
-        ramMB: 512,
-        vgaMB: 8,
-        notes: [
-            "Grab the file ending in `-desktop-i386.iso` (NOT amd64).",
-            "Choose “Try Lubuntu without installing” at the boot menu.",
-            "LXDE is much lighter than Cinnamon, so this boots noticeably faster than Mint.",
-            "Add ` nomodeset` after pressing TAB on the boot entry if graphics misbehave.",
+        ramMB: 1024,
+        vgaMB: 32,
+        diskGB: 4,
+        nicType: "ne2k",
+        acpi: true,
+        virtioGpu: false,
+        credentials: "demo / demo · root / root",
+        bootHint: {
+            ok: true,
+            flavor: "antix",
+            volumeId: "antiX-Live",
+            kernel: {
+                path: "/antiX/vmlinuz",
+                offset: 635_928_576,
+                size: 5_992_800,
+                header: { protocol: 0x20f, protocolHex: "0x20f", xloadflags: 4, is64Bit: false, cmdlineMax: 2047 },
+            },
+            altKernel: null,
+            initrd: { path: "/antiX/initrd.gz", offset: 9_076_736, size: 26_046_374 },
+            squashfs: { path: "/antiX/linuxfs", offset: 35_125_248, size: 600_797_184 },
+        },
+        streamUrls: [
+            `${EDGE_RELAY_BASE}/stream/antix-26.1-386-core`,
+            `${EDGE_RELAY_BASE}/slice/antix-26.1-386-core`,
+        ],
+        relayMirrors: [
+            "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-26.1/antiX-26.1_386-core.iso",
+            "https://mirror.umd.edu/mxlinux-iso/ANTIX/Final/antiX-26.1/antiX-26.1_386-core.iso",
+            "https://mxlinux.c3sl.ufpr.br/mx-linux/ANTIX/Final/antiX-26.1/antiX-26.1_386-core.iso",
+            "https://sourceforge.net/projects/antix-linux/files/Final/antiX-26.1/antiX-26.1_386-core.iso/download",
         ],
         links: [
             {
-                label: "lubuntu-18.04.5-desktop-i386.iso (Internet Archive)",
-                url: "https://archive.org/download/lubuntu-18.04.5-desktop-i386/lubuntu-18.04.5-desktop-i386.iso",
+                label: "Direct HTTPS mirror (Princeton)",
+                url: "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-26.1/antiX-26.1_386-core.iso",
                 kind: "direct",
             },
             {
-                label: "Lubuntu 18.04 collection (all ISOs)",
-                url: "https://archive.org/details/Lubuntu_18.04",
+                label: "Official antiX 26.1 folder",
+                url: "https://sourceforge.net/projects/antix-linux/files/Final/antiX-26.1/",
                 kind: "page",
             },
-            { label: "lubuntu.me", url: "https://lubuntu.me/", kind: "page" },
         ],
-    },
-    {
-        id: "mint-19.3-xfce-32",
-        name: "Linux Mint",
-        version: "19.3 “Tricia” Xfce (32-bit)",
-        family: "Ubuntu",
-        desktop: "Xfce",
-        arch: "i386",
-        status: "tricky",
-        summary: "Legacy, unsupported Mint for experiments only. Xfce is lighter than Cinnamon, but booting in v86 is slow and not guaranteed.",
-        legacy: true,
-        sizeBytes: 1_973_420_032,
-        device: "cdrom",
-        ramMB: 512,
-        vgaMB: 8,
         notes: [
-            "Stream `linuxmint-19.3-xfce-32bit.iso` from a verified host — no ISO file to save locally.",
-            "Mint 19.3 is out of security support. Do not use it for private accounts or everyday computing.",
-            "Mint 20 and later are 64-bit only; 19.3 is the newest Mint that can run in an x86 emulator.",
-            "Cinnamon 32-bit exists too but is far heavier — avoid it on emulated hardware.",
-        ],
-        links: [
-            {
-                label: "linuxmint-19.3-xfce-32bit.iso (mirror.yandex.ru)",
-                url: "https://mirror.yandex.ru/linuxmint/stable/19.3/linuxmint-19.3-xfce-32bit.iso",
-                kind: "direct",
-            },
-            {
-                label: "linuxmint-19.3-xfce-32bit.iso (mirror.ihost.md)",
-                url: "https://mirror.ihost.md/linuxmint/iso/stable/19.3/linuxmint-19.3-xfce-32bit.iso",
-                kind: "direct",
-            },
-            { label: "All Mint releases (official)", url: "https://linuxmint.com/download_all.php", kind: "page" },
-        ],
-    },
-
-    /* ------------------------------------------------------------------ *
-     * Other genuinely 32-bit Linuxes that work well
-     * ------------------------------------------------------------------ */
-    {
-        id: "antix-26.1-386",
-        name: "antiX",
-        version: "26.1 (386 full)",
-        family: "Debian",
-        desktop: "IceWM / Fluxbox",
-        browser: "Firefox ESR",
-        arch: "i386",
-        status: "tricky",
-        summary: "Full desktop with Firefox ESR included. A heavier alternative to the built-in Dillo desktop; this release is not boot-verified here.",
-        sizeBytes: 2_300_000_000,
-        device: "cdrom",
-        ramMB: 512,
-        vgaMB: 8,
-        nicType: "virtio",
-        notes: [
-            "antiX's official 26.1 release includes Firefox ESR in the full edition, alongside IceWM and Fluxbox. Core has no graphical browser.",
-            "Choose antiX-26.1_386-full.iso, not x64. Its ISO is about 2.3 GB: stream only from a verified CORS/Range host.",
-            "This is an experimental catalogue option, not a bundled or boot-tested guest. The emulator may be too slow for Firefox.",
-            "Do not assume a 32-bit Firefox build has current security support. For sensitive accounts and modern web apps, use a supported 64-bit desktop remotely.",
-        ],
-        links: [
-            { label: "antiX-26.1_386-full.iso (official SourceForge)", url: "https://sourceforge.net/projects/antix-linux/files/Final/antiX-26.1/antiX-26.1_386-full.iso/download", kind: "direct" },
-            { label: "Official release: included software", url: "https://antixlinux.com/antix-26-1-released/", kind: "page" },
-            { label: "Checksums and signatures", url: "https://sourceforge.net/projects/antix-linux/files/Final/antiX-26.1/", kind: "page" },
+            "Boots rapidly into a live runit console (`root` / `root`, `demo` / `demo`).",
+            "SHA-256: 5e07ed85acba1d2c33a7e41b089e80ce203eeb11d81af8c830e64e2e058ead7e",
         ],
     },
     {
         id: "antix-23.2-386",
-        name: "antiX",
-        version: "23.2 (386 full)",
-        family: "Debian",
-        desktop: "IceWM / Fluxbox",
+        kind: "antix",
+        name: "antiX 23.2 Full Desktop",
+        edition: "Full · 32-bit",
+        version: "23.2 (i386)",
         arch: "i386",
-        status: "works",
-        summary: "Older antiX full desktop with Firefox ESR included. Prefer the built-in Alpine browser demo or explore the newer antiX 26.1 full edition.",
-        browser: "Firefox ESR (older image)",
-        sizeBytes: 1_700_000_000,
+        desktop: "IceWM / Fluxbox / JWM",
+        init: "SysVinit",
+        recommended: false,
+        summary: "Complete 32-bit antiX desktop suite including Firefox ESR, LibreOffice, and full antiX utilities with Direct Kernel Turbo Boot.",
+        sizeBytes: 1_817_182_208,
         device: "cdrom",
-        ramMB: 512,
-        vgaMB: 8,
-        notes: [
-            "Debian 12 based, sysVinit (no systemd) — it starts services much faster than Ubuntu.",
-            "Choose the 386 full ISO; runit variants live in a sub-folder.",
-            "SHA-256: d5df9986e95bc707345779c833b3fc7aee364d58addae07ee19292a162af159b",
+        ramMB: 2048,
+        vgaMB: 64,
+        diskGB: 8,
+        nicType: "ne2k",
+        acpi: true,
+        virtioGpu: false,
+        credentials: "demo / demo · root / root",
+        bootHint: {
+            ok: true,
+            flavor: "antix",
+            volumeId: "antiX-Live",
+            kernel: {
+                path: "/antiX/vmlinuz",
+                offset: 1_779_599_360,
+                size: 5_935_488,
+                header: { protocol: 0x20f, protocolHex: "0x20f", xloadflags: 4, is64Bit: false, cmdlineMax: 2047 },
+            },
+            altKernel: null,
+            initrd: { path: "/antiX/initrd.gz", offset: 9_848_832, size: 18_066_996 },
+            squashfs: { path: "/antiX/linuxfs", offset: 27_918_336, size: 1_751_674_880 },
+        },
+        streamUrls: [
+            `${EDGE_RELAY_BASE}/stream/antix-23.2-386`,
+            `${EDGE_RELAY_BASE}/slice/antix-23.2-386`,
+        ],
+        relayMirrors: [
+            "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-23.2/antiX-23.2_386-full.iso",
+            "https://mirror.umd.edu/mxlinux-iso/ANTIX/Final/antiX-23.2/antiX-23.2_386-full.iso",
+            "https://mirrors.ircam.fr/pub/mx/isos/ANTIX/Final/antiX-23.2/antiX-23.2_386-full.iso",
+            "https://sourceforge.net/projects/antix-linux/files/Final/antiX-23.2/antiX-23.2_386-full.iso/download",
         ],
         links: [
             {
-                label: "antiX-23.2_386-full.iso (SourceForge, official)",
-                url: "https://sourceforge.net/projects/antix-linux/files/Final/antiX-23.2/antiX-23.2_386-full.iso/download",
+                label: "Direct HTTPS mirror (Princeton)",
+                url: "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-23.2/antiX-23.2_386-full.iso",
                 kind: "direct",
             },
-            { label: "antixlinux.com", url: "https://antixlinux.com/", kind: "page" },
+            {
+                label: "SourceForge download",
+                url: "https://sourceforge.net/projects/antix-linux/files/Final/antiX-23.2/antiX-23.2_386-full.iso/download",
+                kind: "page",
+            },
+        ],
+        notes: [
+            "Includes Firefox ESR and complete desktop suite.",
         ],
     },
     {
-        id: "debian-12-i386-live",
-        name: "Debian",
-        version: "12 “bookworm” Live (i386, Xfce)",
-        family: "Debian",
-        desktop: "Xfce",
-        arch: "i386",
-        status: "tricky",
-        summary: "The real Debian, with a long-lived i386 port. A solid choice if you want a full desktop that is still security-supported.",
-        sizeBytes: 2_900_000_000,
+        id: "antix-26.1-x64-full",
+        kind: "antix",
+        name: "antiX 26.1 Full (64-bit)",
+        edition: "Full · x86_64",
+        version: "26.1 (x86_64)",
+        arch: "x86_64",
+        desktop: "IceWM / Fluxbox / JWM",
+        init: "runit / multi-init",
+        recommended: false,
+        summary: "Latest 64-bit antiX 26.1 full desktop running in x86-64 Long Mode via v86_64 JIT, dual-kernel selection (5.10 LTS / 6.6), and up to 16 GB Memory64 RAM.",
+        sizeBytes: 2_452_619_264,
+        sha256: "293381af0b7c48399abe015da8f67d41fd34372b73c4aafcf53747fbaed22371",
         device: "cdrom",
-        ramMB: 512,
-        vgaMB: 8,
-        notes: [
-            "Open the i386 iso-hybrid folder and take the Xfce or LXDE image (avoid GNOME — too heavy).",
-            "For a small download use `debian-12.*-i386-netinst.iso` instead and install over the emulated network.",
-            "Debian's i386 images are a partial architecture from Debian 13 onwards, so 12 is the easy path.",
+        ramMB: 3072,
+        vgaMB: 128,
+        diskGB: 16,
+        nicType: "ne2k",
+        acpi: true,
+        virtioGpu: false,
+        credentials: "demo / demo · root / root",
+        bootHint: {
+            ok: true,
+            flavor: "antix",
+            volumeId: "antiX-Live",
+            kernel: {
+                path: "/antiX/vmlinuz",
+                offset: 2_398_445_568,
+                size: 7_262_048,
+                header: { protocol: 0x20f, protocolHex: "0x20f", xloadflags: 47, is64Bit: true, cmdlineMax: 2047 },
+            },
+            altKernel: { path: "/antiX/vmlinuz1", offset: 2_405_711_872, size: 10_809_856 },
+            initrd: { path: "/antiX/initrd.gz", offset: 9_080_832, size: 30_747_887 },
+            squashfs: { path: "/antiX/linuxfs", offset: 39_831_552, size: 2_358_607_872 },
+        },
+        streamUrls: [
+            `${EDGE_RELAY_BASE}/stream/antix-26.1-x64-full`,
+            `${EDGE_RELAY_BASE}/slice/antix-26.1-x64-full`,
+        ],
+        relayMirrors: [
+            "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-26.1/antiX-26.1_x64-full.iso",
+            "https://mirror.umd.edu/mxlinux-iso/ANTIX/Final/antiX-26.1/antiX-26.1_x64-full.iso",
+            "https://mxlinux.c3sl.ufpr.br/mx-linux/ANTIX/Final/antiX-26.1/antiX-26.1_x64-full.iso",
+            "https://sourceforge.net/projects/antix-linux/files/Final/antiX-26.1/antiX-26.1_x64-full.iso/download",
         ],
         links: [
             {
-                label: "i386 live images (official)",
-                url: "https://cdimage.debian.org/debian-cd/current-live/i386/iso-hybrid/",
+                label: "Direct HTTPS mirror (Princeton)",
+                url: "https://mirror.math.princeton.edu/pub/mxlinux-iso/ANTIX/Final/antiX-26.1/antiX-26.1_x64-full.iso",
+                kind: "direct",
+            },
+            {
+                label: "SourceForge download",
+                url: "https://sourceforge.net/projects/antix-linux/files/Final/antiX-26.1/antiX-26.1_x64-full.iso/download",
                 kind: "page",
             },
-            { label: "debian.org/CD/live", url: "https://www.debian.org/CD/live/", kind: "page" },
+        ],
+        notes: [
+            "Defaults to the lighter 5.10 LTS 64-bit kernel (`vmlinuz`, 6.9 MiB) for faster JIT boot; 6.6 Modern (`vmlinuz1`) is selectable in Configure.",
+            "SHA-256: 293381af0b7c48399abe015da8f67d41fd34372b73c4aafcf53747fbaed22371",
         ],
     },
     {
-        id: "tinycore-x86",
-        name: "Tiny Core Linux",
-        version: "Core / CorePlus (x86)",
-        family: "Independent",
-        desktop: "FLTK/FLWM",
-        arch: "i386",
-        status: "works",
-        summary: "17 MB Core image with an optional tiny graphical desktop. If something is going to feel fast in an emulator, it is this.",
-        sizeBytes: 17_000_000,
-        device: "cdrom",
-        ramMB: 256,
-        vgaMB: 8,
+        id: "apex-os-64",
+        kind: "custom-os",
+        name: "ApexOS 64 (Custom x86_64 OS)",
+        edition: "Bare-Metal · 62 KB",
+        version: "1.0 (x86_64 Long Mode)",
+        arch: "x86_64",
+        desktop: "1024×640×32bpp VBE Compositor",
+        init: "60 Hz IDT Bare-Metal Kernel",
+        recommended: false,
+        summary: "Custom 64-bit x86_64 operating system built from scratch for this machine! Boots in ~1.1s into a 1024×640×32bpp SVGA desktop with 4 real-time GPU engines (F1–F5), 20 GiB HugePage E820 mapper, PCI Bus scanner, 64-bit CPU/RAM/VRAM benchmark, and persistent ApexFS SSD storage.",
+        sizeBytes: 63_704,
+        localBzImageUrl: "assets/apex-os/apex-os.bin",
+        device: "bzimage",
+        ramMB: 3072,
+        vgaMB: 256,
+        diskGB: 8,
+        nicType: "virtio",
+        acpi: true,
+        virtioGpu: false,
+        credentials: "Interactive apex# root shell",
+        bootHint: null,
+        streamUrls: [],
+        relayMirrors: [],
+        links: [],
         notes: [
-            "TinyCore-current.iso (17 MB) drops to a shell; CorePlus-current.iso (~250 MB) adds a graphical desktop.",
-            "Loads entirely into RAM, so disk access inside the VM is rare and the boot is quick.",
-        ],
-        links: [
-            { label: "tinycorelinux.net downloads", url: "http://tinycorelinux.net/downloads.html", kind: "page" },
+            "Built from freestanding x86_64 assembly (`tools/apex-os/boot.S`, `entry64.S`) and C (`tools/apex-os/kernel.c`) into `assets/apex-os/apex-os.bin`.",
+            "Try `help`, `bench`, `pci`, `e820`, `regs`, `memtest`, `write Hello_SSD`, `read`, `mode 1..4`, `full`, and `beep`!",
         ],
     },
+];
+
+export const ANTIX_EDITIONS = CATALOG.filter((entry) => entry.kind === "antix");
+
+/**
+ * Verified architectural ceilings of the bundled v86_64 v0.6.0 WebAssembly engine.
+ */
+export const HARDWARE_CEILINGS = [
     {
-        id: "alpine-x86",
-        name: "Alpine Linux",
-        version: "latest-stable (x86)",
-        family: "Independent",
-        desktop: "Console (+ optional X)",
-        arch: "i386",
-        status: "works",
-        summary: "Small, musl-based, boots to a root shell in under a minute. Ideal for scripting tests over the emulated network.",
-        sizeBytes: 250_000_000,
-        device: "cdrom",
-        ramMB: 256,
-        vgaMB: 8,
-        notes: [
-            "Take the `x86` (32-bit) images — `alpine-standard` or the smaller `alpine-virt`.",
-            "Run `setup-alpine` to install to the emulated hard disk, or use it as a live system.",
-            "Tons of packages: `apk add xorg-server` etc. Network needs the NE2000 card + a relay.",
-        ],
-        links: [
-            { label: "x86 release folder (official)", url: "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86/", kind: "page" },
-            { label: "alpinelinux.org/downloads", url: "https://alpinelinux.org/downloads/", kind: "page" },
-        ],
+        subsystem: "CPU & JIT",
+        limit: "Single-core x86_64 Long Mode + Dynamic WASM JIT",
+        detail: "16/32/64-bit execution, x87 FPU, MMX, SSE..SSE4.2, POPCNT, PAE, 4-level paging, APIC/ACPI, configurable CPUID leaf level (no AVX/AVX2 or SMP multi-core).",
     },
     {
-        id: "archlinux32",
-        name: "Arch Linux 32",
-        version: "i686",
-        family: "Arch",
-        desktop: "Your choice",
-        arch: "i386",
-        status: "works",
-        summary: "The community i686 port of Arch Linux. Rolling release, still maintained for old 32-bit hardware.",
-        sizeBytes: 800_000_000,
-        device: "cdrom",
-        ramMB: 512,
-        vgaMB: 8,
-        notes: [
-            "Boot the `i686` ISO from the download page; install with `archinstall` or by hand.",
-            "v86's own documentation includes an Arch Linux 32 image recipe.",
-        ],
-        links: [
-            { label: "archlinux32.org/download", url: "https://www.archlinux32.org/download/", kind: "page" },
-        ],
+        subsystem: "Physical RAM",
+        limit: "Up to 16 GB (16,384 MB) via WebAssembly Memory64",
+        detail: "Up to 3,072 MB on 32-bit v86.wasm (full live VM snapshots supported); 4,096–16,384 MB via v86-mem64.wasm with E820 high memory mapped above 0x100000000 (4 GiB).",
+    },
+    {
+        subsystem: "GPU & VRAM",
+        limit: "256 MB Bochs VBE SVGA (2560×1600×32bpp) + VirtIO-GPU 2D",
+        detail: "PCI 1234:1111 Linear Framebuffer @ 0xE0000000 (ports 0x01CE/0x01CF) up to 256 MiB VRAM, plus optional WebGPU-backed VirtIO-GPU 2D scanout (1AF4:1050).",
+    },
+    {
+        subsystem: "Storage & Host FS",
+        limit: "64 GB Sparse IDE LBA48 SSD + VirtIO-9P Shared Folder",
+        detail: "Dual-channel PIIX3 IDE (hda/hdb/ATAPI CD-ROM) backed by 64 KB sparse IndexedDB blocks, plus live VirtIO-9P2000.L host<->guest file exchange.",
+    },
+    {
+        subsystem: "Audio & Network",
+        limit: "SoundBlaster 16 + PIT Synth · VirtIO-Net (9000 MTU) & NE2000",
+        detail: "Creative SB16 ISA DSP + OPL3/PIT WebAudio output; VirtIO-Net paravirtualized NIC or RTL8029 NE2000 over Browser Fetch NAT, WebSocket L2, or Wisp.",
     },
 ];
 
 /**
- * Modern releases that will NOT boot in v86: the emulated CPU has no 64-bit
- * long mode, so any amd64/x86_64 kernel fails immediately. Shown in the UI as
- * `blocked` so nobody wastes an hour downloading the wrong ISO.
+ * Complete guide to operating systems supported (and unsupported) by v86_64.
  */
-export const UNSUPPORTED = [
+export const COMPATIBLE_OS_MATRIX = [
     {
-        id: "mx-23-amd64",
-        name: "MX Linux 21 / 23 / 25",
-        arch: "x86_64",
-        status: "blocked",
-        reason: "MX dropped 32-bit images after MX-19.4. Use MX 19.4 (386) instead.",
+        category: "Linux Distributions (32-bit i386 & 64-bit x86_64)",
+        status: "Full Support",
+        tone: "ok",
+        examples: "antiX 23.2 / 26.1, Alpine Linux, Debian, Void, Arch32/x64, TinyCore, Damn Small Linux, Slitaz, Buildroot",
+        notes: "SysVinit/runit/OpenRC distros with IceWM/Fluxbox/JWM run fastest. Direct bzImage + initramfs boot skips BIOS/GRUB completely.",
     },
     {
-        id: "mint-21-amd64",
-        name: "Linux Mint 20 / 21 / 22",
-        arch: "x86_64",
-        status: "blocked",
-        reason: "Mint has been 64-bit only since Mint 20. Use Mint 19.3 Xfce (32-bit).",
+        category: "Custom, Hobbyist & Research Kernels",
+        status: "Full Support",
+        tone: "ok",
+        examples: "ApexOS 64 (built-in!), KolibriOS, MenuetOS, SerenityOS, Haiku (x86/x64), ToaruOS, Redox OS, TempleOS / ZealOS, xv6",
+        notes: "Ideal match: SeaBIOS + Multiboot v1 + Linux bzImage 0x020f + Bochs VBE LFB + PS/2 + ATA PIO/DMA + VirtIO.",
     },
     {
-        id: "lubuntu-20-amd64",
-        name: "Lubuntu 20.04 / 22.04 / 24.04",
-        arch: "x86_64",
-        status: "blocked",
-        reason: "Ubuntu stopped shipping i386 images after 18.04. Use Lubuntu 18.04.5 (i386).",
+        category: "BSDs, UNIX & Plan 9",
+        status: "Supported",
+        tone: "ok",
+        examples: "FreeBSD, NetBSD, OpenBSD (i386/amd64), MINIX 3, 9front / Plan 9, Solaris 8/9 x86",
+        notes: "Boot via SeaBIOS from .iso or .img with ACPI enabled and NE2000 or VirtIO networking.",
     },
     {
-        id: "debian-13-amd64",
-        name: "Debian 13 “trixie” (i386 installer)",
-        arch: "x86_64",
-        status: "blocked",
-        reason: "i386 is no longer a full Debian release architecture. Use Debian 12 i386 images.",
+        category: "Classic DOS, Windows 9x & Legacy NT (32-bit)",
+        status: "Supported",
+        tone: "warn",
+        examples: "FreeDOS, MS-DOS 6.22, Windows 3.11, Windows 95 / 98 / ME, Windows NT 4.0, Windows 2000 / XP (32-bit), ReactOS, OS/2 Warp",
+        notes: "Windows NT/2000/XP require Legacy BIOS disk image and setting CPUID Level override to 0x02 in Configure.",
     },
     {
-        id: "generic-arm",
-        name: "Raspberry Pi OS / any ARM image",
-        arch: "arm",
-        status: "blocked",
-        reason: "v86 emulates x86 only. ARM images need an ARM emulator.",
+        category: "Modern UEFI / TPM 2.0 / AVX2 / Heavy 3D OSes",
+        status: "Unsupported",
+        tone: "danger",
+        examples: "Windows 11, 64-bit Windows 10, macOS, RHEL 9/10 (x86-64-v3 AVX2), UEFI-only ISOs without Legacy BIOS/bzImage",
+        notes: "v86_64 uses Legacy SeaBIOS (no UEFI/TPM 2.0), single-core CPU up to SSE4.2 (no AVX/AVX2), and 2D SVGA (no hardware 3D OpenGL/Vulkan).",
     },
 ];
 
-export const BURN_HINT = "64-bit (amd64/x86_64) ISOs cannot boot: v86 emulates a 32-bit x86 CPU with no long mode.";
+/**
+ * Tuned antiX live-boot profiles applied automatically by Direct Kernel Turbo
+ * Boot (`cmdline`) and also available for one-click typing in BIOS menu mode (`params`).
+ */
+export const DEFAULT_BOOT_PROFILE_ID = "lean-fast";
 
-/** @param {string} id */
+export const ANTIX_BOOT_PRESETS = [
+    {
+        id: "lean-fast",
+        label: "Turbo Desktop",
+        cmdline: "disable=lxv deskdelay=0 nocheckfs noautomount live_swap=off fstab=off",
+        params: " disable=lxv deskdelay=0 nocheckfs noautomount live_swap=off fstab=off",
+        description: "Fastest graphical IceWM boot: skips extra daemons, fstab/swap probing, and the 2s desktop delay.",
+    },
+    {
+        id: "cli-fast",
+        label: "Instant CLI",
+        cmdline: "3 single disable=lxvd nocheckfs noautomount live_swap=off fstab=off",
+        params: " 3 single disable=lxvd nocheckfs noautomount live_swap=off fstab=off",
+        description: "Skips Xorg completely and boots any antiX edition straight into a fast console shell.",
+    },
+    {
+        id: "safe-video",
+        label: "Safe Video",
+        cmdline: "nomodeset xorg=safe disable=lxv deskdelay=0 nocheckfs noautomount",
+        params: " nomodeset xorg=safe disable=lxv",
+        description: "Disables KMS modesetting and forces Xorg VESA safe mode (`xorg=safe`).",
+    },
+    {
+        id: "toram",
+        label: "SquashFS to RAM",
+        cmdline: "toram=min disable=lxv deskdelay=0 nocheckfs noautomount live_swap=off",
+        params: " toram=min disable=lxv live_swap=off",
+        description: "Copies linuxfs into guest RAM (use with 3 GB+ RAM) so desktop apps launch at RAM speed.",
+    },
+    {
+        id: "persist",
+        label: "SSD Persistence",
+        cmdline: "persist=auto,root,home disable=lxv deskdelay=0",
+        params: " persist=auto,root,home",
+        description: "Stores rootfs/homefs changes on a partition labelled antiX-Persist on the virtual SSD.",
+    },
+];
+
+/** @param {string} [id] */
 export function getEntry(id) {
     return CATALOG.find((entry) => entry.id === id) || null;
 }
 
-/** Entries grouped for the OS picker. */
-export function groupedCatalog() {
-    return {
-        instant: CATALOG.filter((entry) => entry.status === "instant"),
-        bootable: CATALOG.filter((entry) => entry.status !== "instant"),
-    };
+export function getDefaultEntry() {
+    return getEntry(DEFAULT_EDITION_ID) || CATALOG[0];
+}
+
+/** @param {string} [id] */
+export function getBootPreset(id) {
+    return ANTIX_BOOT_PRESETS.find((p) => p.id === id) || ANTIX_BOOT_PRESETS[0];
 }

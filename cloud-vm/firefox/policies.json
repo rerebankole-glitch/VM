@@ -1,0 +1,9 @@
+{
+  "policies": {
+    "Preferences": {
+      "dom.ipc.processCount": { "Value": 2, "Status": "default" },
+      "browser.tabs.unloadOnLowMemory": { "Value": true, "Status": "default" },
+      "browser.startup.page": { "Value": 0, "Status": "default" }
+    }
+  }
+}
