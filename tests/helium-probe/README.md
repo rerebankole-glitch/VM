@@ -16,3 +16,15 @@ Run on a Docker-capable amd64 host:
 docker build -f tests/helium-probe/Dockerfile -t helium-probe tests/helium-probe
 docker run --rm --security-opt no-new-privileges --memory=512m --cpus=0.1 helium-probe
 ```
+
+## Observed result
+
+The 0.22.5.1 `.deb` could not be installed on the current Debian Bookworm
+base because it requires newer t64 packages. The official portable build
+reported its version on Bookworm but its headless launch failed with
+`No usable sandbox` in a Docker `no-new-privileges` test (GitHub Actions
+run 47006488932). This is not a test inside the actual Render instance,
+whose kernel/security policies may differ. No `--no-sandbox` workaround is
+enabled; the existing Firefox image and saved profiles are unchanged.
+The probe job runs only on manual workflow dispatch so this exploratory
+compatibility check does not block unrelated pull-request checks.
