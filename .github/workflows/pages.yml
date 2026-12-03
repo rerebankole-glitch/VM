@@ -108,7 +108,19 @@ jobs:
         steps:
             - uses: actions/checkout@v4
             - name: Build isolated Helium test image
-              run: docker build -f tests/helium-probe/Dockerfile -t helium-probe .
+              run: |
+                  set +e
+                  docker build --progress=plain -f tests/helium-probe/Dockerfile -t helium-probe . > "$RUNNER_TEMP/helium-build.log" 2>&1
+                  result=$?
+                  cat "$RUNNER_TEMP/helium-build.log"
+                  if [ "$result" -ne 0 ]; then
+                      details=$(tail -c 3500 "$RUNNER_TEMP/helium-build.log")
+                      details="${details//'%'/'%25'}"
+                      details="${details//$'\r'/'%0D'}"
+                      details="${details//$'\n'/'%0A'}"
+                      echo "::error title=Helium image build failed::$details"
+                  fi
+                  exit "$result"
             - name: Test without disabling browser sandbox
               run: docker run --rm --security-opt no-new-privileges --memory=512m --cpus=0.1 helium-probe
 
