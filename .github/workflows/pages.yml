@@ -101,6 +101,17 @@ jobs:
                   path: /tmp/desktop-gtk-test/*.png
                   if-no-files-found: warn
 
+    helium-compatibility:
+        name: Helium sandbox compatibility probe
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+            - name: Build isolated Helium test image
+              run: docker build -f tests/helium-probe/Dockerfile -t helium-probe .
+            - name: Test without disabling browser sandbox
+              run: docker run --rm --security-opt no-new-privileges --memory=512m --cpus=0.1 helium-probe
+
     build:
         name: Build site
         needs: test
