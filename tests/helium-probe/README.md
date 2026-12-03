@@ -13,6 +13,6 @@ unexpected binary from being silently substituted.
 Run on a Docker-capable amd64 host:
 
 ```
-docker build -f tests/helium-probe/Dockerfile -t helium-probe .
+docker build -f tests/helium-probe/Dockerfile -t helium-probe tests/helium-probe
 docker run --rm --security-opt no-new-privileges --memory=512m --cpus=0.1 helium-probe
 ```

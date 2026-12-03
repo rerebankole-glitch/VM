@@ -110,7 +110,7 @@ jobs:
             - name: Build isolated Helium test image
               run: |
                   set +e
-                  docker build --progress=plain -f tests/helium-probe/Dockerfile -t helium-probe . > "$RUNNER_TEMP/helium-build.log" 2>&1
+                  docker build --progress=plain -f tests/helium-probe/Dockerfile -t helium-probe tests/helium-probe > "$RUNNER_TEMP/helium-build.log" 2>&1
                   result=$?
                   cat "$RUNNER_TEMP/helium-build.log"
                   if [ "$result" -ne 0 ]; then

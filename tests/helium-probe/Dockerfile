@@ -14,7 +14,7 @@ RUN curl -fsSL --retry 3 -o /tmp/helium.deb \
     && apt-get update && apt-get install -y --no-install-recommends /tmp/helium.deb \
     && rm -f /tmp/helium.deb && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 demo
-COPY tests/helium-probe/probe.sh /probe.sh
+COPY probe.sh /probe.sh
 USER demo
 WORKDIR /home/demo
 CMD ["sh", "/probe.sh"]
