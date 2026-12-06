@@ -109,3 +109,31 @@ they do not change the emulated CPU or guarantee faster antiX execution. Copy lo
 save output in the guest if older output matters. These bounds and a small Linux boot,
 pause, sleep, wake and power-off were tested in headless Chromium, not on antiX 26 or a
 Chromebook.
+
+## Fullscreen and the N150
+
+The VM controls button is now at the top right rather than covering the guest's
+bottom taskbar. Fullscreen changes trigger a refit, and fitting uses the screen
+canvas's CSS dimensions rather than assuming its backing pixels have the same size.
+All fit modes, including the former "fill" option, now contain the entire guest
+screen instead of cropping edges; stretch also keeps all edges visible but distorts
+shapes. If antiX has its own hidden or auto-hiding panel, adjust that inside antiX.
+The VM's control panel can still temporarily cover part of the guest while open.
+New machines default to fewer dashboard effects; that saves UI work, not emulated
+CPU instructions. A browser test checks several aspect ratios, all scaling modes and
+actual fullscreen entry/exit using Chromium; no antiX desktop or Chromebook was tested.
+
+The N150's CPU already runs the browser's WebAssembly emulator. It does not directly
+execute the guest as a hardware-accelerated VM: v86 emulates one x86 CPU and browser
+JavaScript cannot turn on KVM or expose all four cores to this guest. An installed
+hypervisor with hardware virtualization is a different approach, outside this HTML file.
+On Chromebook Linux, availability of nested KVM varies by device and configuration;
+check `ls -l /dev/kvm` inside its Linux terminal. The presence of the device alone
+does not prove you have permission or that acceleration works. If KVM isn't usable,
+QEMU software emulation can be slow too. The existing separate Chromebook QEMU
+launcher does not accelerate or replace this dashboard and is not an automatic fix.
+
+For this browser VM: keep the tab visible, connect power, close other tabs, choose a
+lightweight antiX desktop and a lower guest resolution, start with 512–1024 MB guest
+RAM, and avoid a large RAM-backed blank disk unless necessary. Compare ISO read-ahead
+on and off. These are experiments, not guaranteed fixes for the emulator's speed.

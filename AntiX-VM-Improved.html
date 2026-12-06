@@ -471,8 +471,8 @@ body.potato-mode * {
 #assistive-touch {
     position: fixed;
     z-index: 70;
-    bottom: 1.5rem;
-    right: 1.5rem;
+    top: 1rem;
+    right: 1rem;
     user-select: none;
     -webkit-user-select: none;
 }
@@ -779,7 +779,7 @@ body.potato-mode * {
         </button>
     </div>
 
-    <div id="assistive-panel" class="fixed z-[70] hidden" style="bottom: 5.5rem; right: 1.5rem;">
+    <div id="assistive-panel" class="fixed z-[70] hidden" style="top: 5rem; right: 1rem; max-height: calc(100vh - 6rem); overflow-y: auto;">
         <div class="bg-white/95 backdrop-blur-sm border border-[#FFB8B8] rounded-2xl shadow-2xl p-3.5 w-[312px] max-w-[calc(100vw-24px)] space-y-3 text-[#231113]">
             <div class="flex items-center justify-between gap-2 pb-2 border-b border-[#FFE2E2]">
                 <div class="min-w-0 flex items-center gap-2">
@@ -835,7 +835,7 @@ body.potato-mode * {
             </div>
 
             <div class="grid grid-cols-3 gap-2">
-                <button id="vm-fit-btn" type="button" class="h-14 rounded-xl bg-[#FFF6F6] hover:bg-[#FFB8B8] active:scale-95 flex flex-col items-center justify-center gap-1 text-[#231113] transition-all shadow-sm border border-[#FFD6D6] px-1" title="Cycle display scaling: Crisp fit → Smooth fit → Fill screen (stretch)">
+                <button id="vm-fit-btn" type="button" class="h-14 rounded-xl bg-[#FFF6F6] hover:bg-[#FFB8B8] active:scale-95 flex flex-col items-center justify-center gap-1 text-[#231113] transition-all shadow-sm border border-[#FFD6D6] px-1" title="Cycle display scaling. Fit keeps the whole guest desktop visible; stretch may distort it.">
                     <i class="fas fa-up-right-and-down-left-from-center text-sm text-[#B83B48]"></i>
                     <span id="vm-fit-label" class="text-[10px] font-semibold whitespace-nowrap">Fit</span>
                 </button>
@@ -1168,7 +1168,7 @@ body.potato-mode * {
                             <select id="graphics-scale-select" class="w-full bg-white border border-[#FFD6D6] rounded px-2 py-1.5 text-xs text-[#231113]">
                                 <option value="pixelated">Crisp (Pixelated)</option>
                                 <option value="smooth">Smooth (Blur)</option>
-                                <option value="fill">Fill Screen (No Bars · Taskbar Safe)</option>
+                                <option value="fill">Fit Screen (No Cropping)</option>
                                 <option value="stretch">Stretch Full (Distorts Shape)</option>
                             </select>
                         </div>
@@ -2408,7 +2408,7 @@ function openWizard(machine) {
         $("headless-toggle").checked = false;
         $("network-relay-input").value = "wss://relay.widgetry.org/";
         $("boot-order-select").value = "531";
-        $("cpu-profile-select").value = "balanced";
+        $("cpu-profile-select").value = "potato";
         $("graphics-scale-select").value = "pixelated";
         $("network-device-select").value = "ne2k";
         $("gfx-autofix-toggle").checked = true;
@@ -2987,35 +2987,26 @@ function fitScreen() {
     const textDiv = cont.querySelector("div");
     const showCanvas = canvas.style.display !== "none";
     const el = showCanvas ? canvas : textDiv;
-    const natW = showCanvas ? canvas.width : textDiv.scrollWidth;
-    const natH = showCanvas ? canvas.height : textDiv.scrollHeight;
+    // Scale from the element's untransformed CSS size, not the canvas backing
+    // resolution (which can differ on HiDPI displays or after a VGA mode change).
+    const natW = el.offsetWidth;
+    const natH = el.offsetHeight;
     if (!natW || !natH) return;
-    // scale against the actual screen area.
-    // "fill"   = cover: fills the whole display, keeps proportions (no squash),
-    //            crops only the TOP edge so the guest taskbar stays visible.
-    // "stretch" = distort: everything visible, aspect ratio sacrificed.
+    // Always contain the whole desktop. Cover/crop can hide guest panels on
+    // either edge; legacy "fill" profiles now use safe fit too.
     const areaW = cont.clientWidth || window.innerWidth;
     const areaH = cont.clientHeight || window.innerHeight;
     const gfx = currentMachine ? currentMachine.graphics : "";
-    if (gfx === "fill") {
-        const s = Math.max(areaW / natW, areaH / natH);
-        el.style.transformOrigin = "center bottom";
-        if (Math.abs(s - 1) > 0.005) el.style.transform = "scale(" + s + ")";
-        else el.style.transform = "";
-    } else if (gfx === "stretch") {
-        el.style.transformOrigin = "center center";
-        const sx = areaW / natW, sy = areaH / natH;
-        if (Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005)
-            el.style.transform = "scale(" + sx + ", " + sy + ")";
-        else el.style.transform = "";
+    el.style.transformOrigin = "center center";
+    if (gfx === "stretch") {
+        el.style.transform = "scale(" + (areaW / natW) + ", " + (areaH / natH) + ")";
     } else {
-        el.style.transformOrigin = "center center";
-        const s = Math.min(areaW / natW, areaH / natH);
-        if (Math.abs(s - 1) > 0.005) el.style.transform = "scale(" + s + ")";
-        else el.style.transform = "";
+        const scale = Math.min(areaW / natW, areaH / natH);
+        el.style.transform = "scale(" + scale + ")";
     }
 }
 window.addEventListener("resize", fitScreen);
+document.addEventListener("fullscreenchange", () => requestAnimationFrame(fitScreen));
 /* auto-refit whenever the guest changes video mode or the layout shifts */
 if (typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver(() => fitScreen());
@@ -3063,11 +3054,14 @@ $("vm-cad-btn").addEventListener("click", () => {
         log("Sent Ctrl+Alt+Delete.");
     } catch (e) { log("Ctrl+Alt+Del failed: " + e.message, "ERROR"); }
 });
-$("vm-fullscreen-btn").addEventListener("click", () => {
+$("vm-fullscreen-btn").addEventListener("click", async () => {
     try {
-        if (document.fullscreenElement) document.exitFullscreen();
-        else $("display-view").requestFullscreen();
-    } catch (e) { log("Fullscreen failed: " + e.message, "ERROR"); }
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await $("display-view").requestFullscreen();
+    } catch (e) {
+        log("Fullscreen failed: " + e.message, "ERROR");
+        toast("warning", "Fullscreen unavailable: " + e.message);
+    }
 });
 $("vm-save-btn").addEventListener("click", async () => {
     if (!vm) return;
@@ -3190,7 +3184,7 @@ function downloadBlob(blob, name) {
 $("vm-logs-btn").addEventListener("click", () => $("emulator-logs-modal").classList.remove("hidden"));
 /* live display-scaling cycle: no reboot needed */
 const FIT_MODES = ["pixelated", "smooth", "fill", "stretch"];
-const FIT_LABELS = { pixelated: "Fit", smooth: "Fit", fill: "Fill", stretch: "Distort" };
+const FIT_LABELS = { pixelated: "Crisp fit", smooth: "Smooth fit", fill: "Safe fit", stretch: "Stretch" };
 $("vm-fit-btn").addEventListener("click", () => {
     if (!currentMachine) return;
     const i = FIT_MODES.indexOf(currentMachine.graphics);
@@ -3203,7 +3197,7 @@ $("vm-fit-btn").addEventListener("click", () => {
     toast("info", {
         pixelated: "Display: crisp fit (black bars, sharp)",
         smooth: "Display: smooth fit (black bars, soft)",
-        fill: "Display: fill screen — no bars, taskbar kept",
+        fill: "Display: safe fit — whole desktop visible",
         stretch: "Display: full stretch — everything visible, shape distorted",
     }[next], 3500);
 });

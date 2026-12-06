@@ -35,3 +35,12 @@ test("RAM ceiling respects the embedded core and chatty guest logs stay bounded"
     assert.match(html, /while \(box\.children\.length > 500\)/);
     assert.match(html, /const limit = 256 \* 1024/);
 });
+
+test("fullscreen fits the guest without cropping and moves controls away from its taskbar", () => {
+    assert.match(html, /const natW = el\.offsetWidth/);
+    assert.match(html, /const scale = Math\.min\(areaW \/ natW, areaH \/ natH\)/);
+    assert.match(html, /fullscreenchange.*requestAnimationFrame\(fitScreen\)/);
+    assert.match(html, /legacy "fill" profiles now use safe fit/);
+    assert.match(html, /id="assistive-panel"[^>]+top: 5rem/);
+    assert.match(html, /cpu-profile-select"\)\.value = "potato"/);
+});

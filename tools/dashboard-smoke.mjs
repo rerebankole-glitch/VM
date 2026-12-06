@@ -14,6 +14,32 @@ page.on("request", (request) => { if (/^https?:/.test(request.url())) external.p
 page.on("dialog", (dialog) => dialog.accept());
 try {
     await page.goto(pathToFileURL(path.resolve("AntiX-VM-Improved.html")).href);
+    // Fit the actual CSS dimensions (which may differ from canvas backing pixels),
+    // including tall/wide displays and old "fill" profiles. No desktop edge crops.
+    for (const viewport of [{ width: 1440, height: 800 }, { width: 700, height: 1000 }]) {
+        await page.setViewportSize(viewport);
+        for (const mode of ["pixelated", "smooth", "fill", "stretch"]) {
+            const rects = await page.evaluate((mode) => {
+                const view = $("display-view"), cont = $("screen_container");
+                const canvas = cont.querySelector("canvas"), text = cont.querySelector("div");
+                view.classList.remove("hidden");
+                text.style.display = "none";
+                canvas.width = 2048; canvas.height = 1536;
+                canvas.style.display = "block";
+                canvas.style.width = "1024px"; canvas.style.height = "768px";
+                currentMachine = { graphics: mode };
+                fitScreen();
+                const a = cont.getBoundingClientRect(), b = canvas.getBoundingClientRect();
+                const result = { left: b.left - a.left, top: b.top - a.top, right: b.right - a.right, bottom: b.bottom - a.bottom };
+                view.classList.add("hidden"); text.style.display = "";
+                canvas.style.display = "none"; canvas.style.width = ""; canvas.style.height = ""; canvas.style.transform = "";
+                currentMachine = null;
+                return result;
+            }, mode);
+            assert.ok(rects.left >= -1 && rects.top >= -1 && rects.right <= 1 && rects.bottom <= 1, `${mode} crops: ${JSON.stringify(rects)}`);
+        }
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
     // A chatty guest should not grow serial text or log DOM without bound.
     const bounds = await page.evaluate(() => {
         for (let i = 0; i < 700; i++) log("test line " + i, "SERIAL");
@@ -63,6 +89,20 @@ try {
     const actualCache = await page.evaluate(() => window.__vm.v86.cpu.devices.cdrom.buffer.__webvmIsoCache);
     assert.ok(actualCache && actualCache.misses > 0, "running CD-ROM must use the read-ahead cache");
     await page.locator("#main-assistive-btn").click();
+    await page.click("#vm-fullscreen-btn");
+    await page.waitForFunction(() => document.fullscreenElement === document.querySelector("#display-view"));
+    await page.waitForTimeout(200);
+    const fullScreenBounds = await page.evaluate(() => {
+        const cont = $("screen_container");
+        const text = cont.querySelector("div");
+        const a = cont.getBoundingClientRect(), b = text.getBoundingClientRect();
+        const button = $("main-assistive-btn").getBoundingClientRect();
+        return { left: b.left - a.left, top: b.top - a.top, right: b.right - a.right, bottom: b.bottom - a.bottom, buttonBottom: button.bottom, screenBottom: a.bottom };
+    });
+    assert.ok(fullScreenBounds.left >= -1 && fullScreenBounds.top >= -1 && fullScreenBounds.right <= 1 && fullScreenBounds.bottom <= 1, JSON.stringify(fullScreenBounds));
+    assert.ok(fullScreenBounds.buttonBottom < fullScreenBounds.screenBottom / 2, "controls should not cover the bottom taskbar");
+    await page.click("#vm-fullscreen-btn");
+    await page.waitForFunction(() => !document.fullscreenElement);
     await page.click("#vm-pause-btn");
     await page.waitForFunction(() => document.querySelector("#assistive-vm-state").textContent === "PAUSED");
     await page.click("#vm-pause-btn");
