@@ -73,3 +73,39 @@ playwright-core installed as above) performs 1,000 repeated 2 KiB reads in a sin
 sandbox took 255 ms uncached and 5 ms with the cache (1,000 small reads versus one
 chunk read); this is an intentionally cache-friendly microbenchmark, not a Linux boot,
 real storage or a Chromebook measurement. It cannot predict antiX speed or FPS.
+
+## CPU and memory investigation (December 2026)
+
+The full dashboard retains the JavaScript and WASM embedded in the user’s original
+HTML. Their hashes differ from both `assets/v86` and the separate v86_64 artifacts in
+the repository root; their exact upstream revision is unknown. The current v86_64 release source includes
+[32-bit JIT direct block chaining](https://github.com/portlandhodl/v86_64/pull/44),
+which the authors report as +46% on a particular synthetic workload. That is not an
+antiX or Chromebook measurement. Its JS and WASM must be used as a matched pair, and
+saved states may be incompatible. The matched release binaries could not be downloaded
+in this environment, so that change is **not** included; the original core remains.
+An older root JS/WASM pair was tried only in a temporary copy; a small real-mode CPU
+loop did not show a convincing benefit and cannot predict Linux performance. No core
+upgrade was justified by that experiment.
+
+A [different fork's JIT threshold change](https://github.com/jkroepke/tabernetes/pull/49)
+reports faster startup for particular workloads, with extra host compilation CPU; it is
+not tested on antiX here. [Extended memory in v86_64](https://github.com/portlandhodl/v86_64/pull/7)
+requires a different WASM build, browser support, enough real host memory and a guest
+kernel that can use it. It does not create physical RAM or make CPU instructions faster.
+
+The dashboard now allows up to 1,536 MB on a browser reporting 4 GB of device memory,
+compared with 1,024 MB before, and up to 2,032 MB on larger reports, below the embedded
+core's just-under-2-GiB cap. `navigator.deviceMemory` is rounded and often capped, not
+available memory; when missing we assume 4 GB. Start at 512 MB, close other tabs, and
+increase only if the guest needs it. More can harm performance or crash the tab. A blank
+virtual hard disk is allocated in host memory *in addition* to guest RAM and disappears
+on reload unless exported. Guest disk storage is not the same as guest RAM.
+
+The log viewer is now capped at 500 DOM entries, matching its 500-entry history; serial
+output retains only the newest 256 KiB of text. These bounds prevent indefinite host
+memory growth from chatty guests and can reduce dashboard overhead over long sessions;
+they do not change the emulated CPU or guarantee faster antiX execution. Copy logs or
+save output in the guest if older output matters. These bounds and a small Linux boot,
+pause, sleep, wake and power-off were tested in headless Chromium, not on antiX 26 or a
+Chromebook.

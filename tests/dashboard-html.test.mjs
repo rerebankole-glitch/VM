@@ -27,3 +27,11 @@ test("performance defaults and device routing are explicit without overstating C
     assert.match(html, /Rough frame-delay indicator, not CPU utilization/);
     assert.doesNotMatch(html, /no size limit, it loads straight into memory and will run/);
 });
+
+test("RAM ceiling respects the embedded core and chatty guest logs stay bounded", () => {
+    assert.match(html, /Math\.min\(2032, Math\.max\(512/);
+    assert.match(html, /Host memory is an estimate/);
+    assert.match(html, /blank disk allocates its full capacity in host memory/);
+    assert.match(html, /while \(box\.children\.length > 500\)/);
+    assert.match(html, /const limit = 256 \* 1024/);
+});

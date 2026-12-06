@@ -912,6 +912,7 @@ body.potato-mode * {
                     <i class="fas fa-times text-sm"></i>
                 </button>
             </div>
+            <div class="px-4 py-1 text-xs text-[#634548]">Serial console keeps the newest 256 KiB only.</div>
             <div class="flex-1 bg-[#231416] p-4 overflow-y-auto" id="serial-output-wrap"><div id="serial-output"></div></div>
             <div class="p-3 border-t border-[#FFE2E2] flex gap-2 bg-[#FFF8F8]">
                 <input id="serial-input" type="text" placeholder="Type a command and press Enter…" class="flex-1 bg-white border border-[#FFD6D6] rounded-lg px-3 py-2 text-sm text-[#231113] font-mono focus:outline-none focus:border-[#B83B48]">
@@ -1050,6 +1051,7 @@ body.potato-mode * {
                             <button type="button" class="disk-size-preset-btn py-2 px-2 rounded-lg text-xs font-mono font-medium text-center bg-white hover:bg-[#FFF0F0] text-[#634548] border border-[#FFD6D6] transition-all whitespace-nowrap tabular-nums" data-size="2048">2 GB</button>
                             <button type="button" class="disk-size-preset-btn py-2 px-2 rounded-lg text-xs font-mono font-medium text-center bg-white hover:bg-[#FFF0F0] text-[#634548] border border-[#FFD6D6] transition-all whitespace-nowrap tabular-nums" data-size="4096">4 GB</button>
                         </div>
+                        <p class="text-[11px] text-[#92400E]">This blank disk allocates its full capacity in host memory, in addition to guest RAM. It is temporary and disappears when the page reloads; export it to keep your data. Large disks can exhaust Chromebook memory.</p>
                     </div>
                 </div>
             </div>
@@ -1077,6 +1079,7 @@ body.potato-mode * {
                         <span>16 MB</span>
                         <span id="ram-max-label">1024 MB</span>
                     </div>
+                    <p class="text-[10px] text-[#634548]">Guest RAM comes from your Chromebook. Start at 512 MB; raise it only if antiX runs short. Too much may slow or crash the browser. Host memory is an estimate, not a measurement of free RAM.</p>
                 </div>
 
                 <div class="bg-[#FFF8F8] p-3.5 sm:p-4 rounded-xl border border-[#FFD6D6] space-y-2">
@@ -2194,6 +2197,9 @@ function renderLogLine(entry) {
     line.children[1].textContent = "[" + entry.name + "]";
     line.children[3].textContent = entry.msg;
     box.appendChild(line);
+    // Keep rendered history bounded just like logEntries; otherwise chatty guests
+    // accumulate unlimited DOM nodes even after old entries are discarded.
+    while (box.children.length > 500) box.firstElementChild.remove();
     if ($("autoscroll-logs-toggle").checked) box.scrollTop = box.scrollHeight;
 }
 function rerenderLogs() {
@@ -2265,10 +2271,12 @@ function initHostEnv() {
     $("sys-browser-text").textContent = detectBrowser();
     const cores = navigator.hardwareConcurrency || "?";
     $("sys-cores-display").textContent = cores + " Threads";
-    const devMem = navigator.deviceMemory || 4;
-    // scale the VM RAM ceiling with host memory (WebVM shows "8 GB (Max 2048 MB)" on an 8 GB host)
-    const ramMax = Math.min(2048, Math.max(512, devMem * 256));
-    $("system-ram-display").textContent = devMem + " GB (Max " + ramMax + " MB)";
+    // deviceMemory is rounded/capped by the browser, not free RAM; use a conservative
+    // 4 GB assumption when unavailable. The embedded core clamps at just under 2 GiB.
+    const reportedMemory = navigator.deviceMemory;
+    const devMem = Number.isFinite(reportedMemory) && reportedMemory > 0 ? reportedMemory : 4;
+    const ramMax = Math.min(2032, Math.max(512, Math.floor(devMem * 384 / 16) * 16));
+    $("system-ram-display").textContent = (reportedMemory ? "~" + devMem + " GB" : "Unknown (assuming 4 GB)") + " (Max " + ramMax + " MB)";
     $("ram-slider").max = String(ramMax);
     $("ram-max-label").textContent = ramMax + " MB";
     const simd = hasSIMD();
@@ -2952,7 +2960,12 @@ async function startVM(m) {
 let serialBuf = "";
 function appendSerial(text) {
     const el = $("serial-output");
-    if (el) el.textContent += text;
+    if (!el) return;
+    // A guest can produce serial output indefinitely. Retain the most recent text
+    // rather than allowing the console's DOM string to grow without limit.
+    const limit = 256 * 1024;
+    const next = el.textContent + text;
+    el.textContent = next.length > limit ? next.slice(-limit) : next;
 }
 function showBootError(err) {
     revokeMediaUrl();

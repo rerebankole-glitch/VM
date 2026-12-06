@@ -14,6 +14,16 @@ page.on("request", (request) => { if (/^https?:/.test(request.url())) external.p
 page.on("dialog", (dialog) => dialog.accept());
 try {
     await page.goto(pathToFileURL(path.resolve("AntiX-VM-Improved.html")).href);
+    // A chatty guest should not grow serial text or log DOM without bound.
+    const bounds = await page.evaluate(() => {
+        for (let i = 0; i < 700; i++) log("test line " + i, "SERIAL");
+        appendSerial("x".repeat(300 * 1024));
+        const result = { entries: logEntries.length, nodes: $("emulator-logs-content").children.length, serial: $("serial-output").textContent.length };
+        $("clear-logs-btn").click();
+        $("serial-output").textContent = "";
+        return result;
+    });
+    assert.deepEqual(bounds, { entries: 500, nodes: 500, serial: 256 * 1024 });
     // Check read-ahead bytes, overlapping reads, dirty overlays and LRU memory bound.
     const cacheTest = await page.evaluate(async () => {
         const CHUNK = 128 * 1024, bytes = new Uint8Array(CHUNK * 130);

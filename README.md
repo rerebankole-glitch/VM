@@ -276,3 +276,9 @@ workflow builds in GitHub's cloud runner and publishes exact copyleft source arc
 as release assets, outside Git. APK provenance and all deployed checksums are included.
 Rebuilding is optional and requires a separate Docker build host, not the visitor's PC.
 See [docs/LINUX-BROWSER.md](docs/LINUX-BROWSER.md).
+
+The dashboard's host-RAM-based limit now permits up to 1,536 MB on a browser reporting
+4 GB of RAM (maximum 2,032 MB with this embedded core). This is an estimate, not free
+memory; guest RAM and any blank virtual disk both consume Chromebook resources. Serial
+console and rendered logs are bounded to prevent indefinite growth. CPU core research,
+tradeoffs and test limitations are in [docs/BROWSER-PERFORMANCE.md](docs/BROWSER-PERFORMANCE.md).
