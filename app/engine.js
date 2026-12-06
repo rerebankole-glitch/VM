@@ -150,8 +150,8 @@ export class VmEngine {
             memory_size: config.memoryMB * 1024 * 1024,
             vga_memory_size: config.vgaMB * 1024 * 1024,
             screen_container: this.container,
-            bios: BIOS_IMAGE,
-            vga_bios: VGA_BIOS_IMAGE,
+            bios: config.bios || BIOS_IMAGE,
+            vga_bios: config.vgaBios || VGA_BIOS_IMAGE,
             // Keep a cancelled / failed boot from starting an orphan CPU later.
             // The wrapper starts it explicitly once this instance is still current.
             autostart: false,
@@ -163,6 +163,8 @@ export class VmEngine {
             disable_jit: Boolean(config.disableJit),
             fastboot: Boolean(config.instantBoot),
         };
+
+        if (config.wasmFn) options.wasm_fn = config.wasmFn;
 
         if (config.filesystem) {
             options.filesystem = config.filesystem;

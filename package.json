@@ -26,6 +26,9 @@
         "vendor": "bash tools/vendor-v86.sh && bash tools/fetch-demo-images.sh",
         "vendor:v86": "bash tools/vendor-v86.sh",
         "vendor:images": "bash tools/fetch-demo-images.sh",
-        "test:browser": "node tools/browser-smoke.mjs"
+        "test:browser": "node tools/browser-smoke.mjs",
+        "build:standalone": "node tools/build-standalone.mjs",
+        "test:standalone-browser": "node tools/standalone-smoke.mjs",
+        "test:dashboard-browser": "node tools/dashboard-smoke.mjs"
     }
 }

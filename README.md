@@ -147,6 +147,40 @@ If you already have an ISO, **From disk** reads it locally, without uploading it
 files are read block-by-block instead of copied into RAM. More details:
 [image hosting](docs/HOSTING-ISOS.md) and [remote Mint](docs/REMOTE-MINT.md).
 
+## Standalone dashboard
+
+`AntiX-VM-Improved.html` is based on the supplied WebVM dashboard and can be opened
+directly in a browser. It keeps the dashboard, wizard and controls, enables the v86 JIT
+and fast BIOS boot, reads CD-ROM ISOs on demand, reuses a compiled WASM module on
+subsequent starts, and offers a bounded 16 MiB CD-ROM read-ahead cache. Cache hits and
+read counts are shown in the performance panel; it can be disabled in hardware settings
+for comparison. It may not speed up every workload and uses host RAM. The included
+performance display is only a rough indicator. This is
+still the original single-core, 32-bit v86 emulator, not a new CPU or guaranteed speedup.
+Guest internet remains opt-in; an unrelated external analytics script was removed. An
+optional Chromium regression is available with `npm run test:dashboard-browser` after
+installing `playwright-core` and setting `CHROMIUM_EXECUTABLE_PATH`.
+
+## Downloadable HTML ISO tester
+
+Build a single offline browser launcher with `npm run build:standalone` (it refuses to
+replace an existing `WebVM-Standalone.html`). Open that file directly in Chrome, choose
+your **32-bit x86 ISO**, and press Boot ISO; no server or Linux environment is required.
+It embeds the existing v86 core, ROMs and licenses, enables JIT and fast BIOS boot, and
+reads local ISO blocks on demand. Its MIPS counter is a rough instruction rate, not a
+benchmark or an i7 comparison. Guest networking and persistence are not provided by
+this small tester; the full web app remains available separately. For limitations,
+research, and how to compare runs see [docs/BROWSER-PERFORMANCE.md](docs/BROWSER-PERFORMANCE.md).
+
+## Faster antiX on your own computer
+
+For a Linux x86-64 host with KVM, the optional [local QEMU launcher](docs/FAST-ANTIX.md)
+can run antiX using hardware virtualization, your host CPU and multiple vCPUs in a
+separate window. It is not an i7 emulator or part of the browser VM, and requires
+QEMU and a local ISO. It can also attach a persistent virtual disk. Chromebook users
+can build the small launcher ZIP with `bash tools/make-chromebook-package.sh`; see
+`tools/chromebook/README.txt` for Linux setup and the important KVM limitations.
+
 ## Performance expectations
 
 An emulated CPU is roughly **10–50× slower** than the host. Rough guidance:

@@ -182,3 +182,18 @@ test("demand-loaded Linux boots its kernel from the 9p filesystem, not a fake IS
         assert.equal(engine.isRunning, true);
     });
 });
+
+test("standalone launcher can supply embedded ROMs and a precompiled WASM factory", async () => {
+    await fixture(async ({ engine }) => {
+        const wasmFn = async () => ({});
+        const bios = { buffer: new ArrayBuffer(8) };
+        const vgaBios = { buffer: new ArrayBuffer(4) };
+        const instance = await boot(engine, { bios, vgaBios, wasmFn, disableJit: false, instantBoot: true, network: false });
+        assert.equal(instance.options.wasm_fn, wasmFn);
+        assert.equal(instance.options.bios, bios);
+        assert.equal(instance.options.vga_bios, vgaBios);
+        assert.equal(instance.options.disable_jit, false);
+        assert.equal(instance.options.fastboot, true);
+        assert.equal(instance.options.net_device, undefined);
+    });
+});

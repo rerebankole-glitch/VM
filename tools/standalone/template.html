@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WebVM · Local ISO performance test</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#0c1118;color:#e6eef3}*{box-sizing:border-box}body{margin:0}header{padding:22px 5%;border-bottom:1px solid #263440;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:1.25rem;margin:0}h1 span{color:#65dbc7}header p{margin:3px 0 0;color:#9db0bd}.pill{border:1px solid #39534e;border-radius:30px;padding:7px 13px;color:#91e9d7}main{max-width:1400px;margin:auto;padding:24px 4%;display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px}.panel,.workspace{border:1px solid #263440;border-radius:16px;background:#141c25;overflow:hidden}.panel{padding:20px;height:max-content}.panel h2{margin:0 0 4px;font-size:1.1rem}.sub,.hint{color:#a7b9c6;font-size:.88rem}.field{display:block;margin:18px 0}.field span{display:block;margin-bottom:6px;font-weight:650}input,select,button{font:inherit}input[type=file],select{width:100%;padding:10px;background:#0d141c;color:#e6eef3;border:1px solid #3b4a56;border-radius:8px}button{cursor:pointer;border:1px solid #39505a;background:#253640;color:#e6eef3;padding:9px 14px;border-radius:8px;font-weight:650}button:hover:not(:disabled){border-color:#65dbc7}button:disabled{opacity:.42;cursor:not-allowed}.primary{background:#86e5cd;color:#0c2420;border:0}.controls{display:flex;gap:8px;flex-wrap:wrap;padding:12px;border-top:1px solid #263440}.screen-wrap{min-height:400px;height:min(65vh,720px);overflow:auto;display:flex;align-items:center;justify-content:center;background:#05080b;outline:none}.screen-wrap:focus{box-shadow:inset 0 0 0 2px #65dbc7}#screen-stage{position:relative;flex:none}#screen_container{position:absolute;left:0;top:0;display:inline-block;transform-origin:top left}#screen_container .screen-text{white-space:pre;position:relative;font: bold 15px/normal 'Courier New',monospace;color:#ddd;background:#000}#screen_container canvas{display:none;background:#000;touch-action:none}.screen-wrap:fullscreen{height:100vh}.statusbar{padding:12px 16px;display:flex;gap:15px;flex-wrap:wrap;color:#b6c7d1;border-bottom:1px solid #263440}.statusbar strong{color:#8fe8d6}.notebox{border:1px solid #3d514e;background:#192a29;border-radius:10px;padding:12px;margin:16px 0;color:#c5e3da;font-size:.88rem}details{margin-top:16px;color:#b6c7d1}summary{cursor:pointer;color:#8fe8d6;font-weight:650}a{color:#81dfd0}.error{color:#ffaaa8}.foot{padding:0 4% 24px;max-width:1400px;margin:auto;color:#8fa1ad;font-size:.85rem}@media(max-width:800px){main{grid-template-columns:1fr}.screen-wrap{height:60vh;min-height:300px}}
+</style>
+</head>
+<body>
+<header><div><h1><span>◈</span> WebVM <small> / local performance test</small></h1><p>A 32-bit computer in your browser · no installation</p></div><div class="pill">JIT on · fast boot on</div></header>
+<main>
+<aside class="panel">
+<h2>Start your ISO</h2><p class="sub">Select an existing 32-bit x86 ISO. It stays on your device.</p>
+<label class="field"><span>ISO image</span><input id="iso" type="file" accept=".iso,application/octet-stream"></label>
+<label class="field"><span>Guest memory</span><select id="memory"><option value="256">256 MB</option><option value="512" selected>512 MB · recommended start</option><option value="1024">1024 MB</option><option value="2048">2048 MB</option></select></label>
+<div class="notebox"><strong>Performance settings are on.</strong> JIT translates guest instructions to WebAssembly; fast boot skips the BIOS menu. The ISO is read on demand to avoid loading a multi-GB file into RAM.</div>
+<p class="hint">This is still a single-core 32-bit emulator, not an i7 or hardware virtual machine. 64-bit ISOs cannot boot. A large Linux desktop can take many minutes.</p>
+<details><summary>Tips for smoother testing</summary><ul><li>Keep this tab visible and close unneeded tabs.</li><li>Plug in your Chromebook; Chrome Energy Saver can affect performance.</li><li>Start with 512 MB RAM. More is not always faster and can slow your Chromebook.</li><li>Try a light desktop and a lower guest resolution.</li><li>The MIPS reading is a rough guest instruction rate, not an i7 comparison or a boot-time guarantee.</li></ul><p>Guest internet is off in this offline test. Session changes are temporary and will be lost on power off or close.</p></details>
+</aside>
+<section class="workspace" aria-label="Virtual computer">
+<div class="statusbar"><strong id="status" role="status">Ready</strong><span id="mips">— MIPS</span><span id="input-status">Controls released</span></div>
+<div id="viewport" class="screen-wrap" tabindex="0" role="application" aria-label="Virtual machine screen. Click to control; Ctrl Alt G releases controls."><div id="screen-stage"><div id="screen_container"><div class="screen-text"></div><canvas></canvas></div></div></div>
+<div class="controls"><button id="boot" class="primary">Boot ISO</button><button id="pause" disabled>Pause</button><button id="restart" disabled>Restart</button><button id="power" disabled>Power off</button><button id="grab" disabled>Grab mouse</button><button id="release" disabled>Release controls</button><button id="fullscreen">Fullscreen</button></div>
+<div class="controls hint" id="message" aria-live="polite">Choose your ISO, then press Boot ISO. Click the screen to control it; Ctrl+Alt+G releases control.</div>
+</section>
+</main><p class="foot">Powered by v86. This standalone tester does not include antiX, network access or persistent storage. Close or power off only after saving guest work elsewhere. Licenses are embedded in this file.</p>
+<!-- LICENSES -->
+<script>/* V86_BUNDLE */</script>
+<script>/* WEBVM_CODE */</script>
+</body></html>
